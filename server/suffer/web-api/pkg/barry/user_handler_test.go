@@ -3,12 +3,17 @@ package barry
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"suffer/service/barry"
 	barryDTO "suffer/service/barry/dto"
 
 	"github.com/gin-gonic/gin"
+	"github.com/spf13/viper"
 )
 
 func runRespondBarryAction(t *testing.T, response *barryDTO.ActionResponseDTO, err error) map[string]any {
@@ -63,5 +68,67 @@ func TestNormalizeParentUserID(t *testing.T) {
 	}
 	if got := normalizeParentUserID(&valid); got == nil || *got != 21 {
 		t.Fatalf("valid parent kept, got %v", got)
+	}
+}
+
+// runResetUserDetailTotp 经路由调用 PUT /barry/user-details/totp-reset，barry 用 httptest 假冒，返回前端收到的响应体和 barry 收到的请求体。
+func runResetUserDetailTotp(t *testing.T, requestBody, barryReply string) (map[string]any, []string) {
+	t.Helper()
+	var barryBodies []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		barryBodies = append(barryBodies, r.Method+" "+r.URL.Path+" "+string(body))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(barryReply))
+	}))
+	t.Cleanup(func() {
+		upstream.Close()
+		viper.Reset()
+	})
+	viper.Set("barry.url.inner.prefix", upstream.URL)
+	viper.Set("barry.url.inner.user.detail.totp.reset.suffix", "/user/detail/totp/reset")
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	handler := &BarryHandler{barryService: &barry.BarryService{UserDetail: barry.NewUserDetailService(barry.NewClient())}}
+	handler.registerUserRoutes(engine.Group(""))
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPut, "/barry/user-details/totp-reset", strings.NewReader(requestBody))
+	request.Header.Set("Content-Type", "application/json")
+	engine.ServeHTTP(recorder, request)
+
+	var body map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %q: %v", recorder.Body.String(), err)
+	}
+	return body, barryBodies
+}
+
+func TestResetUserDetailTotpForwardsUserID(t *testing.T) {
+	body, barryBodies := runResetUserDetailTotp(t, `{"userId":1843}`, `{"code":"0","data":"谷歌验证码已重置"}`)
+
+	if len(barryBodies) != 1 || barryBodies[0] != `POST /user/detail/totp/reset {"userId":1843}` {
+		t.Fatalf("barry requests = %v", barryBodies)
+	}
+	if body["success"] != true || body["data"] != "谷歌验证码已重置" {
+		t.Fatalf("success expected: %v", body)
+	}
+}
+
+func TestResetUserDetailTotpSurfacesBarryFailure(t *testing.T) {
+	body, _ := runResetUserDetailTotp(t, `{"userId":999999}`, `{"code":"1","errorMsg":"用户不存在"}`)
+
+	if body["success"] != false || body["message"] != "用户不存在" {
+		t.Fatalf("barry failure should be shown: %v", body)
+	}
+}
+
+func TestResetUserDetailTotpRejectsMissingUserID(t *testing.T) {
+	for _, requestBody := range []string{`{}`, `{"userId":0}`, `{"userId":-1}`, `not-json`} {
+		body, barryBodies := runResetUserDetailTotp(t, requestBody, `{"code":"0"}`)
+		if body["success"] != false || body["message"] != "参数错误" || len(barryBodies) != 0 {
+			t.Fatalf("body %s: got %v, barry requests %v", requestBody, body, barryBodies)
+		}
 	}
 }

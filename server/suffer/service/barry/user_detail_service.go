@@ -202,6 +202,19 @@ func (s *UserDetailService) Unlock(ctx context.Context, req *barryDTO.UnlockUser
 	return response, nil
 }
 
+// ResetTotp 重置做单用户的网页登录谷歌验证码：barry 清掉绑定并踢掉已登录的网页会话，用户下次网页登录可重新绑定。
+func (s *UserDetailService) ResetTotp(ctx context.Context, req *barryDTO.ResetUserDetailTotpDTO) (*barryDTO.ActionResponseDTO, error) {
+	if req == nil {
+		return nil, fmt.Errorf("request is nil")
+	}
+	response := &barryDTO.ActionResponseDTO{Success: true}
+	err := s.client.PostAbsolute(ctx, innerServicePathWithDefault(barryInnerUserDetailTotpResetPath, "/user/detail/totp/reset"), req, response)
+	if err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
 // ParentOptions 新增做单用户时可选的上级：该渠道下未封禁的管理员。
 func (s *UserDetailService) ParentOptions(ctx context.Context, channel string) (*barryDTO.ListResponseDTO[barryDTO.UserParentOptionDTO], error) {
 	response := &barryDTO.ListResponseDTO[barryDTO.UserParentOptionDTO]{}

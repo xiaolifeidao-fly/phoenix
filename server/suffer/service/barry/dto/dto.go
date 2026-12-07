@@ -1020,6 +1020,8 @@ type UserDetailDTO struct {
 	Banned bool `json:"banned"`
 	// 是否被登录防暴破锁住（输错密码太多次），可在后台解锁。
 	LoginLocked bool `json:"loginLocked"`
+	// 是否已绑定网页登录谷歌验证码（TOTP），已绑定的可在后台重置。
+	TotpBound bool `json:"totpBound"`
 }
 
 // AdjustUserPointsDTO is a manual points adjustment issued from the console.
@@ -1141,6 +1143,11 @@ type UnbanUserDetailDTO struct {
 
 // UnlockUserDetailDTO 解除登录锁定（输错密码太多次被锁）。
 type UnlockUserDetailDTO struct {
+	UserID int64 `json:"userId" binding:"required"`
+}
+
+// ResetUserDetailTotpDTO 重置网页登录谷歌验证码：清掉绑定，用户下次网页登录可重新绑定。
+type ResetUserDetailTotpDTO struct {
 	UserID int64 `json:"userId" binding:"required"`
 }
 

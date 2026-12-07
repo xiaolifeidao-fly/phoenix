@@ -38,6 +38,7 @@ func newUserDetailTestService(t *testing.T, reply string) (*UserDetailService, *
 	viper.Set(barryInnerUserDetailSavePath, "/user/detail/save")
 	viper.Set(barryInnerUserDetailUnbanPath, "/user/detail/unban")
 	viper.Set(barryInnerUserDetailUnlockPath, "/user/detail/unlock")
+	viper.Set(barryInnerUserDetailTotpResetPath, "/user/detail/totp/reset")
 	viper.Set(barryInnerUserDetailParentsPath, "/user/detail/parents")
 	return NewUserDetailService(&Client{timeout: time.Second}), requests
 }
@@ -121,5 +122,62 @@ func TestUserDetailSaveForwardsOptionalParent(t *testing.T) {
 	}
 	if _, ok := withoutParent["parentUserId"]; ok {
 		t.Fatalf("parentUserId should be omitted: %v", withoutParent)
+	}
+}
+
+func TestUserDetailResetTotpPostsUserID(t *testing.T) {
+	service, requests := newUserDetailTestService(t, `{"code":"0","data":"谷歌验证码已重置","errorMsg":"操作成功"}`)
+
+	response, err := service.ResetTotp(context.Background(), &barryDTO.ResetUserDetailTotpDTO{UserID: 1843})
+
+	if err != nil || !response.Success {
+		t.Fatalf("ResetTotp() = %+v, %v", response, err)
+	}
+	want := capturedRequest{method: http.MethodPost, path: "/user/detail/totp/reset", body: `{"userId":1843}`}
+	if len(*requests) != 1 || (*requests)[0] != want {
+		t.Fatalf("requests = %+v, want %+v", *requests, want)
+	}
+	if string(response.Data) != `"谷歌验证码已重置"` {
+		t.Fatalf("data = %s", response.Data)
+	}
+}
+
+func TestUserDetailResetTotpKeepsBarryFailureMessage(t *testing.T) {
+	service, _ := newUserDetailTestService(t, `{"code":"1","errorMsg":"用户不存在"}`)
+
+	response, err := service.ResetTotp(context.Background(), &barryDTO.ResetUserDetailTotpDTO{UserID: 999999})
+
+	if err != nil {
+		t.Fatalf("ResetTotp() error = %v", err)
+	}
+	if response.Success || response.Message != "用户不存在" {
+		t.Fatalf("business failure lost: %+v", response)
+	}
+}
+
+func TestUserDetailResetTotpFallsBackToDefaultPath(t *testing.T) {
+	service, requests := newUserDetailTestService(t, `{"code":"0","data":"谷歌验证码已重置"}`)
+	// 线上挂载的配置文件漏加这一项时，仍按默认路径请求 barry
+	viper.Set(barryInnerUserDetailTotpResetPath, "")
+
+	if _, err := service.ResetTotp(context.Background(), &barryDTO.ResetUserDetailTotpDTO{UserID: 7}); err != nil {
+		t.Fatalf("ResetTotp() error = %v", err)
+	}
+	if len(*requests) != 1 || (*requests)[0].path != "/user/detail/totp/reset" {
+		t.Fatalf("requests = %+v", *requests)
+	}
+}
+
+func TestUserDetailListDecodesTotpBound(t *testing.T) {
+	service, _ := newUserDetailTestService(t, `{"code":"0","data":[{"id":1,"username":"bound","totpBound":true},{"id":2,"username":"plain"}]}`)
+	viper.Set(barryInnerUserDetailListPath, "/user/detail/list")
+
+	response, err := service.List(context.Background(), barryDTO.UserDetailQueryDTO{})
+
+	if err != nil || !response.Success {
+		t.Fatalf("List() = %+v, %v", response, err)
+	}
+	if len(response.Data) != 2 || !response.Data[0].TotpBound || response.Data[1].TotpBound {
+		t.Fatalf("totpBound not decoded: %+v", response.Data)
 	}
 }

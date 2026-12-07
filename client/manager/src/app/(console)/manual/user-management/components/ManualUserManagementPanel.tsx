@@ -11,6 +11,7 @@ import {
   HistoryOutlined,
   KeyOutlined,
   AccountBookOutlined,
+  MobileOutlined,
   PlusOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
@@ -51,6 +52,7 @@ import {
   fetchManualUserPointsSummary,
   fetchManualUsers,
   resetManualUserPubToken,
+  resetManualUserTotp,
   type ManualPaymentMethodRecord,
   type ManualUserParentOptionRecord,
   type ManualUserPointsSummaryRecord,
@@ -418,6 +420,16 @@ export function ManualUserManagementPanel() {
     }
   };
 
+  const handleResetTotp = async (record: ManualUserRecord) => {
+    try {
+      const result = await resetManualUserTotp(record.id);
+      message.success(result || "谷歌验证码已重置");
+      await loadUsers();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "重置谷歌验证码失败");
+    }
+  };
+
   const handleResetPubToken = async (record: ManualUserRecord) => {
     try {
       const pubToken = await resetManualUserPubToken(record.id);
@@ -749,9 +761,9 @@ export function ManualUserManagementPanel() {
       key: "actions",
       fixed: "right",
       // 动作带文字会超宽，表格是 table-layout: fixed，超出的按钮会直接画到固定列外面。
-      // 和渠道、商品列表一致改成图标 + Tooltip：最多 10 个按钮（封禁/解封二选一，被锁时多一个解锁），
-      // 34px 按钮 × 10 + 间距 4 × 9 + 单元格左右内边距 32 = 408，列宽留到 430，缩放或主题调 controlHeight 时也不会顶破。
-      width: 430,
+      // 和渠道、商品列表一致改成图标 + Tooltip：最多 11 个按钮（封禁/解封二选一，被锁时多一个解锁，绑了谷歌验证时多一个重置），
+      // 34px 按钮 × 11 + 间距 4 × 10 + 单元格左右内边距 32 = 446，列宽留到 468，缩放或主题调 controlHeight 时也不会顶破。
+      width: 468,
       render: (_, record) => (
         <Space size={4} wrap={false}>
           <Tooltip title="编辑">
@@ -820,6 +832,19 @@ export function ManualUserManagementPanel() {
             >
               <Tooltip title="解锁登录">
                 <Button type="text" aria-label="解锁登录" icon={<UnlockOutlined />} />
+              </Tooltip>
+            </Popconfirm>
+          ) : null}
+          {record.totpBound ? (
+            <Popconfirm
+              title="重置谷歌验证"
+              description="清除该用户绑定的谷歌验证码：下次网页登录不再需要验证码，可以重新绑定；已登录的网页会被踢下线"
+              okText="确认重置"
+              cancelText="取消"
+              onConfirm={() => handleResetTotp(record)}
+            >
+              <Tooltip title="重置谷歌验证">
+                <Button type="text" aria-label="重置谷歌验证" icon={<MobileOutlined />} />
               </Tooltip>
             </Popconfirm>
           ) : null}

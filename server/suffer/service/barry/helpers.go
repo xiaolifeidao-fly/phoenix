@@ -96,6 +96,7 @@ const (
 	barryInnerUserDetailPubTokenResetPath                     = "barry.url.inner.user.detail.pub.token.reset.suffix"
 	barryInnerUserDetailUnbanPath                             = "barry.url.inner.user.detail.unban.suffix"
 	barryInnerUserDetailUnlockPath                            = "barry.url.inner.user.detail.unlock.suffix"
+	barryInnerUserDetailTotpResetPath                         = "barry.url.inner.user.detail.totp.reset.suffix"
 	barryInnerUserDetailParentsPath                           = "barry.url.inner.user.detail.parents.suffix"
 	barryInnerUserPaymentMethodListPath                       = "barry.url.inner.user.payment.method.list.suffix"
 	barryInnerRecordSummaryPath                               = "barry.url.inner.record.summary.suffix"

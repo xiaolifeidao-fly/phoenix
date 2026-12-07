@@ -26,6 +26,7 @@ func (h *BarryHandler) registerUserRoutes(engine *gin.RouterGroup) {
 	engine.PUT("/barry/user-details/ban", h.banUserDetail)
 	engine.PUT("/barry/user-details/unban", h.unbanUserDetail)
 	engine.PUT("/barry/user-details/unlock", h.unlockUserDetail)
+	engine.PUT("/barry/user-details/totp-reset", h.resetUserDetailTotp)
 	engine.GET("/barry/user-details/parent-options", h.listUserDetailParentOptions)
 	engine.GET("/barry/user-points", h.listUserPoints)
 	engine.POST("/barry/user-points/adjust", h.adjustUserPoints)
@@ -393,6 +394,17 @@ func (h *BarryHandler) unlockUserDetail(c *gin.Context) {
 	}
 	response, err := h.barryService.UserDetail.Unlock(c.Request.Context(), &req)
 	respondBarryAction(c, response, err, "解除登录锁定失败")
+}
+
+// 重置做单用户网页登录谷歌验证码：清掉绑定、踢掉已登录的网页，用户下次网页登录不用验证码，可重新绑定（换手机或被人抢先绑定时用）。
+func (h *BarryHandler) resetUserDetailTotp(c *gin.Context) {
+	var req barryDTO.ResetUserDetailTotpDTO
+	if c.ShouldBindJSON(&req) != nil || req.UserID <= 0 {
+		commonRouter.ToError(c, "参数错误")
+		return
+	}
+	response, err := h.barryService.UserDetail.ResetTotp(c.Request.Context(), &req)
+	respondBarryAction(c, response, err, "重置谷歌验证码失败")
 }
 
 // respondBarryAction 把 barry 的业务失败（code 非 0）带着原因返回给前端；

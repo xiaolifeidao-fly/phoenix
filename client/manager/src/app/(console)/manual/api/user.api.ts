@@ -55,6 +55,9 @@ export class ManualUserRecord {
   /** 是否因输错密码次数过多被登录锁定，可在操作栏解锁 */
   loginLocked = false;
 
+  /** 是否已绑定网页登录谷歌验证码，已绑定的可在操作栏重置 */
+  totpBound = false;
+
   createdTime?: string;
 
   updatedTime?: string;
@@ -328,6 +331,12 @@ export async function unbanManualUser(userId: number) {
 /** 解除登录锁定（输错密码次数过多被锁），返回 barry 的处理结果说明。 */
 export async function unlockManualUserLogin(userId: number) {
   const response = await instance.put<ApiResponse<string | null>>("/barry/user-details/unlock", { userId });
+  return unwrapApiResponse(response.data);
+}
+
+/** 重置网页登录谷歌验证码：清掉绑定并踢掉已登录的网页，用户下次网页登录不用验证码，可重新绑定。 */
+export async function resetManualUserTotp(userId: number) {
+  const response = await instance.put<ApiResponse<string | null>>("/barry/user-details/totp-reset", { userId });
   return unwrapApiResponse(response.data);
 }
 
