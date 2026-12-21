@@ -12,7 +12,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { CSSProperties, PropsWithChildren, useCallback, useEffect, useMemo, useState } from "react";
 import { clearAuthToken, getAuthUser, type AuthUser } from "@/utils/auth";
 import { findNavTrail, findOpenKeys, findPageTitle, navTree } from "./navigation";
-import { isCacheableRoute } from "./route-registry";
+import { isWorkspaceRoute, shouldRefreshOnEnter } from "./route-registry";
 import { TabWorkspace } from "./TabWorkspace";
 
 const { Content, Header, Sider } = Layout;
@@ -30,6 +30,10 @@ export function ManagerShell({ children }: ManagerShellProps) {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const activePath = pathname ?? "/manager-dashboard";
+  const [revisions, setRevisions] = useState<Record<string, number>>({});
+  const refreshTab = useCallback((path: string) => {
+    setRevisions((previous) => ({ ...previous, [path]: (previous[path] ?? 0) + 1 }));
+  }, []);
 
   // 菜单展开态受控：折叠时清空，展开时恢复当前路径所属分组
   const [openKeys, setOpenKeys] = useState<string[]>(() => findOpenKeys(activePath));
@@ -164,7 +168,9 @@ export function ManagerShell({ children }: ManagerShellProps) {
             onOpenChange={(keys) => setOpenKeys(keys as string[])}
             items={menuItems}
             onClick={({ key }) => {
-              if (key.startsWith("/")) {
+              if (key === activePath && shouldRefreshOnEnter(key)) {
+                refreshTab(key);
+              } else if (key.startsWith("/")) {
                 router.push(key);
               }
             }}
@@ -226,12 +232,10 @@ export function ManagerShell({ children }: ManagerShellProps) {
           </Dropdown>
         </Header>
 
-        {/*
-          已登记的路由由 TabWorkspace 统一挂载并常驻缓存（此时不渲染 children，
-          避免同一页面被渲染两次）；未登记的路由仍走默认的 App Router 渲染。
-        */}
         <Content className="manager-content">
-          {isCacheableRoute(activePath) ? <TabWorkspace activePath={activePath} /> : children}
+          {isWorkspaceRoute(activePath) ? (
+            <TabWorkspace activePath={activePath} revisions={revisions} refreshTab={refreshTab} />
+          ) : children}
         </Content>
       </Layout>
     </Layout>

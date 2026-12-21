@@ -99,6 +99,7 @@ const (
 	barryInnerUserDetailTotpResetPath                         = "barry.url.inner.user.detail.totp.reset.suffix"
 	barryInnerUserDetailParentsPath                           = "barry.url.inner.user.detail.parents.suffix"
 	barryInnerUserPaymentMethodListPath                       = "barry.url.inner.user.payment.method.list.suffix"
+	barryInnerUserPaymentMethodSavePath                       = "barry.url.inner.user.payment.method.save.suffix"
 	barryInnerRecordSummaryPath                               = "barry.url.inner.record.summary.suffix"
 	barryInnerManualTaskStatisticsPath                        = "barry.url.inner.manual.task.statistics.suffix"
 	barryInnerManualOrderDetailsPath                          = "barry.url.inner.manual.order.details.suffix"

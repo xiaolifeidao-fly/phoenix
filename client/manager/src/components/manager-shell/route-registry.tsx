@@ -5,11 +5,10 @@ import type { ComponentType } from "react";
 import { findPageTitle } from "./navigation";
 
 /**
- * 可被「多标签页缓存」接管的路由清单。
+ * 多标签页工作区接管的路由清单。
  *
  * App Router 每次导航都会重新挂载 page 子树，缓存 layout 的 children 无效，
- * 因此这里直接登记每个路由对应的页面组件：由 TabWorkspace 统一挂载并常驻，
- * 切换菜单时只切换显隐，页面状态与已加载数据得以保留。
+ * 因此这里直接登记每个路由对应的页面组件，默认由 TabWorkspace 保持挂载。
  *
  * 新增页面：在此加一条，key 与 navigation.tsx 中的路由 key 保持一致。
  */
@@ -136,8 +135,12 @@ export const routeRegistry: Record<string, ComponentType<any>> = {
 
 export const DEFAULT_TAB_PATH = "/manager-dashboard";
 
-export function isCacheableRoute(pathname: string): boolean {
+export function isWorkspaceRoute(pathname: string): boolean {
   return Boolean(routeRegistry[pathname]);
+}
+
+export function shouldRefreshOnEnter(pathname: string): boolean {
+  return pathname === "/product/overview" || pathname === "/manual/product-management";
 }
 
 /** 标签页标题复用导航配置里的名称 */

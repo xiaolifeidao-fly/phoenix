@@ -53,7 +53,10 @@ import {
   fetchManualUsers,
   resetManualUserPubToken,
   resetManualUserTotp,
+  saveManualUserPaymentMethod,
+  MANUAL_PAYMENT_TYPE_OPTIONS,
   type ManualPaymentMethodRecord,
+  type ManualPaymentType,
   type ManualUserParentOptionRecord,
   type ManualUserPointsSummaryRecord,
   type ManualUserRecord,
@@ -114,6 +117,17 @@ interface SettleFormValues {
   remark?: string;
 }
 
+interface PaymentFormValues {
+  type: ManualPaymentType;
+  name?: string;
+  account: string;
+}
+
+function formatPaymentType(type?: string) {
+  if (!type) return "-";
+  return MANUAL_PAYMENT_TYPE_OPTIONS.find((item) => item.value === type)?.label ?? type;
+}
+
 interface PasswordFormValues {
   password: string;
   confirmPassword: string;
@@ -142,6 +156,9 @@ export function ManualUserManagementPanel() {
   const [paymentUser, setPaymentUser] = useState<ManualUserRecord | null>(null);
   const [paymentMethods, setPaymentMethods] = useState<ManualPaymentMethodRecord[]>([]);
   const [paymentLoading, setPaymentLoading] = useState(false);
+  const [paymentSubmitting, setPaymentSubmitting] = useState(false);
+  const [paymentForm] = Form.useForm<PaymentFormValues>();
+  const paymentFormType = Form.useWatch("type", paymentForm);
   const [filters, setFilters] = useState({
     channel: "",
     keyword: "",
@@ -462,10 +479,13 @@ export function ManualUserManagementPanel() {
     }
   };
 
-  const openPaymentDrawer = async (record: ManualUserRecord) => {
-    setPaymentUser(record);
-    setPaymentMethods([]);
-    setPaymentDrawerOpen(true);
+  // 表单按类型回填：该类型已有记录就是修改，没有就是新增。
+  const fillPaymentForm = (type: ManualPaymentType, methods: ManualPaymentMethodRecord[]) => {
+    const existing = methods.find((item) => item.type === type);
+    paymentForm.setFieldsValue({ type, name: existing?.name || "", account: existing?.account || "" });
+  };
+
+  const loadPaymentMethods = async (record: ManualUserRecord) => {
     setPaymentLoading(true);
     try {
       const result = await fetchManualUserPaymentMethods({
@@ -473,10 +493,51 @@ export function ManualUserManagementPanel() {
         channel: record.channel || undefined,
       });
       setPaymentMethods(result);
+      return result;
     } catch (error) {
       message.error(error instanceof Error ? error.message : "加载支付信息失败");
+      return [];
     } finally {
       setPaymentLoading(false);
+    }
+  };
+
+  const openPaymentDrawer = async (record: ManualUserRecord) => {
+    setPaymentUser(record);
+    setPaymentMethods([]);
+    paymentForm.resetFields();
+    setPaymentDrawerOpen(true);
+    const result = await loadPaymentMethods(record);
+    fillPaymentForm((result[0]?.type as ManualPaymentType) || "ALIPAY", result);
+  };
+
+  const closePaymentDrawer = () => {
+    setPaymentDrawerOpen(false);
+    setPaymentUser(null);
+    setPaymentMethods([]);
+    paymentForm.resetFields();
+  };
+
+  const handlePaymentSubmit = async () => {
+    if (!paymentUser) return;
+    const values = await paymentForm.validateFields();
+    setPaymentSubmitting(true);
+    try {
+      await saveManualUserPaymentMethod({
+        userId: paymentUser.id,
+        type: values.type,
+        name: values.name?.trim() || undefined,
+        account: values.account.trim(),
+      });
+      message.success(`${formatPaymentType(values.type)}已保存`);
+      const result = await loadPaymentMethods(paymentUser);
+      fillPaymentForm(values.type, result);
+      // 支付宝信息同时显示在用户编辑表单里，刷新列表保持一致
+      if (values.type === "ALIPAY") void loadUsers();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "保存支付方式失败");
+    } finally {
+      setPaymentSubmitting(false);
     }
   };
 
@@ -656,19 +717,33 @@ export function ManualUserManagementPanel() {
     {
       title: "类型",
       dataIndex: "type",
-      width: 120,
-      render: (value?: string) => value || "-",
+      width: 100,
+      render: (value?: string) => formatPaymentType(value),
     },
     {
       title: "名称",
       dataIndex: "name",
-      width: 160,
+      width: 140,
       render: (value?: string) => value || "-",
     },
     {
       title: "账号",
       dataIndex: "account",
-      render: (value?: string) => value || "-",
+      render: (value?: string) => <Text style={{ wordBreak: "break-all" }}>{value || "-"}</Text>,
+    },
+    {
+      title: "操作",
+      key: "action",
+      width: 80,
+      render: (_, record) => (
+        <Button
+          type="link"
+          size="small"
+          onClick={() => fillPaymentForm(record.type as ManualPaymentType, paymentMethods)}
+        >
+          修改
+        </Button>
+      ),
     },
   ];
 
@@ -1317,20 +1392,51 @@ export function ManualUserManagementPanel() {
         title={paymentUser ? `支付信息 · ${paymentUser.username}` : "支付信息"}
         open={paymentDrawerOpen}
         cancelText="关闭"
+        okText="保存支付方式"
+        submitting={paymentSubmitting}
+        okDisabled={paymentLoading}
         width={620}
-        onClose={() => {
-          setPaymentDrawerOpen(false);
-          setPaymentUser(null);
-          setPaymentMethods([]);
-        }}
+        onClose={closePaymentDrawer}
+        onSubmit={handlePaymentSubmit}
       >
+        <div className="manager-section-label" style={{ marginBottom: 8 }}>已绑定</div>
         <Table<ManualPaymentMethodRecord>
           rowKey={(record) => `${record.id || 0}-${record.type}-${record.account}`}
           loading={paymentLoading}
           dataSource={paymentMethods}
           columns={paymentColumns}
           pagination={false}
+          locale={{ emptyText: "暂无支付方式，可在下方新增" }}
         />
+
+        <div className="manager-section-label" style={{ margin: "24px 0 8px" }}>
+          {paymentMethods.some((item) => item.type === paymentFormType) ? "修改支付方式" : "新增支付方式"}
+        </div>
+        <Form className="manager-form-skin" form={paymentForm} layout="vertical" disabled={paymentLoading}>
+          <Form.Item name="type" label="类型" rules={[{ required: true, message: "请选择支付方式类型" }]}>
+            <Radio.Group
+              options={MANUAL_PAYMENT_TYPE_OPTIONS}
+              optionType="button"
+              buttonStyle="solid"
+              onChange={(event) => fillPaymentForm(event.target.value as ManualPaymentType, paymentMethods)}
+            />
+          </Form.Item>
+          <Form.Item
+            name="name"
+            label={paymentFormType === "WALLET" ? "名称（可选）" : "账号名称"}
+            rules={paymentFormType === "WALLET" ? [] : [{ required: true, whitespace: true, message: "请输入账号名称" }]}
+          >
+            <Input placeholder={paymentFormType === "WECHAT" ? "微信名称" : paymentFormType === "WALLET" ? "钱包备注" : "支付宝实名"} maxLength={64} />
+          </Form.Item>
+          <Form.Item
+            name="account"
+            label={paymentFormType === "WALLET" ? "钱包地址" : "账号"}
+            rules={[{ required: true, whitespace: true, message: "请输入账号" }]}
+          >
+            <Input placeholder={paymentFormType === "WALLET" ? "钱包地址" : "收款账号"} maxLength={128} />
+          </Form.Item>
+          <Text type="secondary">同一类型只保留一条，已存在时保存会覆盖原来的信息。</Text>
+        </Form>
       </WorkspaceDrawer>
 
       <UserPointsHistoryDrawer user={pointsHistoryUser} onClose={() => setPointsHistoryUser(null)} />

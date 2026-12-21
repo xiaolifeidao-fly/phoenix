@@ -162,6 +162,19 @@ func (s *UserDetailService) ResetPubToken(ctx context.Context, req *barryDTO.Res
 	return response, nil
 }
 
+// SavePaymentMethod 管理端为用户新增 / 修改支付方式（ALIPAY / WECHAT / WALLET）。
+func (s *UserDetailService) SavePaymentMethod(ctx context.Context, req *barryDTO.SaveUserPaymentMethodDTO) (*barryDTO.ActionResponseDTO, error) {
+	if req == nil {
+		return nil, fmt.Errorf("request is nil")
+	}
+	response := &barryDTO.ActionResponseDTO{Success: true}
+	err := s.client.PostAbsolute(ctx, innerServicePath(barryInnerUserPaymentMethodSavePath), req, response)
+	if err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
 // Ban 封禁做单用户：barry 置封禁状态，pubToken、密码都换成随机值并清掉 Redis 鉴权缓存，banCount+1；解封走 Unban。
 // barry 接口的请求体是裸 Long，这里直接发 userId 数字而不是对象。
 func (s *UserDetailService) Ban(ctx context.Context, req *barryDTO.BanUserDetailDTO) (*barryDTO.ActionResponseDTO, error) {

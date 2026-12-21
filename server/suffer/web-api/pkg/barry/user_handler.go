@@ -18,6 +18,7 @@ func (h *BarryHandler) registerUserRoutes(engine *gin.RouterGroup) {
 	engine.PUT("/barry/user-whitelists/:id/group", h.updateUserWhitelistGroup)
 	engine.GET("/barry/user-details", h.listUserDetails)
 	engine.GET("/barry/user-details/payment-methods", h.listUserPaymentMethods)
+	engine.POST("/barry/user-details/payment-methods/save", h.saveUserPaymentMethod)
 	engine.GET("/barry/user-details/detail", h.getUserDetail)
 	engine.POST("/barry/user-details", h.createUserDetail)
 	engine.PUT("/barry/user-details", h.updateUserDetail)
@@ -430,6 +431,39 @@ func normalizeParentUserID(parentUserID *int64) *int64 {
 		return nil
 	}
 	return parentUserID
+}
+
+// 管理端为用户新增 / 修改支付方式；同一类型已存在时覆盖，不受 App 端「只能绑定一次」限制。
+func (h *BarryHandler) saveUserPaymentMethod(c *gin.Context) {
+	var req barryDTO.SaveUserPaymentMethodDTO
+	if c.ShouldBindJSON(&req) != nil || req.UserID <= 0 {
+		commonRouter.ToError(c, "参数错误")
+		return
+	}
+	req.Type = strings.ToUpper(strings.TrimSpace(req.Type))
+	req.Name = strings.TrimSpace(req.Name)
+	req.Account = strings.TrimSpace(req.Account)
+	switch req.Type {
+	case "ALIPAY", "WECHAT":
+		if req.Name == "" {
+			commonRouter.ToError(c, "支付宝和微信必须填写账号名称")
+			return
+		}
+	case "WALLET":
+	default:
+		commonRouter.ToError(c, "不支持的支付方式")
+		return
+	}
+	if req.Account == "" {
+		commonRouter.ToError(c, "账号不能为空")
+		return
+	}
+	response, err := h.barryService.UserDetail.SavePaymentMethod(c.Request.Context(), &req)
+	if err != nil {
+		commonRouter.ToJson(c, nil, err)
+		return
+	}
+	commonRouter.ToJson(c, response.Data, nil)
 }
 
 // 重置做单用户秘钥(pubToken)，旧秘钥立即失效，返回新秘钥。

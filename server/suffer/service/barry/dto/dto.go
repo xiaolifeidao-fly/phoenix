@@ -1162,6 +1162,14 @@ type UserParentOptionDTO struct {
 	Channel  string `json:"channel,omitempty"`
 }
 
+// SaveUserPaymentMethodDTO 管理端为用户新增 / 修改支付方式，同一类型已存在则覆盖。
+type SaveUserPaymentMethodDTO struct {
+	UserID  int64  `json:"userId" binding:"required"`
+	Type    string `json:"type" binding:"required"`
+	Name    string `json:"name"`
+	Account string `json:"account" binding:"required"`
+}
+
 type UserWithdrawRecordDTO struct {
 	BarryBaseDTO
 	UserID         int64  `json:"userId,omitempty"`

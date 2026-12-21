@@ -247,6 +247,27 @@ export async function fetchManualUserPaymentMethods(query: ManualUserListQuery) 
   });
 }
 
+export type ManualPaymentType = "ALIPAY" | "WECHAT" | "WALLET";
+
+export const MANUAL_PAYMENT_TYPE_OPTIONS: { value: ManualPaymentType; label: string }[] = [
+  { value: "ALIPAY", label: "支付宝" },
+  { value: "WECHAT", label: "微信" },
+  { value: "WALLET", label: "钱包地址" },
+];
+
+export interface SaveManualUserPaymentMethodPayload {
+  userId: number;
+  type: ManualPaymentType;
+  name?: string;
+  account: string;
+}
+
+/** 新增 / 修改用户支付方式：同一类型已存在时覆盖，不受 App 端「只能绑定一次」限制。 */
+export async function saveManualUserPaymentMethod(payload: SaveManualUserPaymentMethodPayload) {
+  const response = await instance.post<ApiResponse<string | null>>("/barry/user-details/payment-methods/save", payload);
+  return unwrapApiResponse(response.data);
+}
+
 export async function fetchBarryAppUsers(query?: BarryAppUserListQuery) {
   return getPage(BarryAppUserRecord, "/barry/users", {
     pageIndex: query?.pageIndex ?? 1,

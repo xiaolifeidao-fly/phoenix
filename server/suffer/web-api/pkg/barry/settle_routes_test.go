@@ -27,6 +27,7 @@ func TestSettleAndPointsRuleRoutesResolve(t *testing.T) {
 	cases := []struct{ method, url, route string }{
 		{"GET", "/barry/user-details/detail", "/barry/user-details/detail"},
 		{"GET", "/barry/user-details/payment-methods", "/barry/user-details/payment-methods"},
+		{"POST", "/barry/user-details/payment-methods/save", "/barry/user-details/payment-methods/save"},
 		{"PUT", "/barry/user-details/password", "/barry/user-details/password"},
 		{"PUT", "/barry/user-details/pub-token", "/barry/user-details/pub-token"},
 		{"PUT", "/barry/user-details/ban", "/barry/user-details/ban"},
