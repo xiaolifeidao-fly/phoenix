@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -13,9 +14,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -38,13 +43,67 @@ func (v *HeaderValues) UnmarshalJSON(data []byte) error {
 }
 
 type ForwardRequest struct {
+	Relay        string                  `json:"relay,omitempty"`
+	RelayURL     string                  `json:"relay_url,omitempty"`
 	URL          string                  `json:"url"`
 	Method       string                  `json:"method"`
 	Headers      map[string]HeaderValues `json:"headers"`
 	Body         json.RawMessage         `json:"body"`
 	BodyEncoding string                  `json:"body_encoding"`
 	TimeoutMS    int64                   `json:"timeout_ms"`
+	Proxy        *ForwardProxy           `json:"proxy,omitempty"`
 }
+
+type ForwardProxy struct {
+	IP       string  `json:"ip,omitempty"`
+	Host     string  `json:"host,omitempty"`
+	Scheme   string  `json:"scheme,omitempty"`
+	Port     int     `json:"port"`
+	Username string  `json:"username,omitempty"`
+	Password *string `json:"password,omitempty"`
+}
+
+var proxyHostname = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?$`)
+
+func (p ForwardProxy) proxyURL() (*url.URL, error) {
+	host := p.Host
+	switch {
+	case p.IP != "" && host == "":
+		ip, err := netip.ParseAddr(p.IP)
+		if err != nil || ip.Zone() != "" {
+			return nil, errors.New("proxy.ip must be an IPv4 or IPv6 address")
+		}
+		host = ip.String()
+	case p.IP == "" && host != "":
+		if len(strings.TrimSuffix(host, ".")) > 253 || !proxyHostname.MatchString(host) {
+			return nil, errors.New("proxy.host must be a DNS hostname")
+		}
+	default:
+		return nil, errors.New("provide exactly one of proxy.ip or proxy.host")
+	}
+	if p.Port < 1 || p.Port > 65535 {
+		return nil, errors.New("proxy.port must be between 1 and 65535")
+	}
+	switch p.Scheme {
+	case "":
+		p.Scheme = "http"
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return nil, errors.New("proxy.scheme must be http, https, socks5 or socks5h")
+	}
+	if (p.Username != "") != (p.Password != nil) {
+		return nil, errors.New("proxy.username and proxy.password must both be provided or both omitted")
+	}
+	if strings.Contains(p.Username, ":") {
+		return nil, errors.New("proxy.username must not contain a colon")
+	}
+	u := &url.URL{Scheme: p.Scheme, Host: net.JoinHostPort(host, strconv.Itoa(p.Port))}
+	if p.Username != "" {
+		u.User = url.UserPassword(p.Username, *p.Password)
+	}
+	return u, nil
+}
+
 type ForwardResponse struct {
 	RequestID    string      `json:"request_id"`
 	StatusCode   int         `json:"status_code"`
@@ -58,6 +117,10 @@ var httpToken = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 func newGateway(c Config, logger *slog.Logger) (http.Handler, *http.Transport, error) {
 	if c.ConnectTimeoutSeconds <= 0 || c.ConnectTimeoutSeconds > 3600 || c.RequestTimeoutSeconds <= 0 || c.RequestTimeoutSeconds > 3600 || c.MaxRequestBytes <= 0 || c.MaxRequestBytes > 1<<30 || c.MaxResponseBytes <= 0 || c.MaxResponseBytes > 1<<30 {
 		return nil, nil, fmt.Errorf("timeouts must be within 1..3600 seconds; byte limits within 1..1073741824")
+	}
+	relays, err := validateRelays(c.Relays)
+	if err != nil {
+		return nil, nil, err
 	}
 	transport := &http.Transport{
 		DialContext:       (&net.Dialer{Timeout: time.Duration(c.ConnectTimeoutSeconds) * time.Second, KeepAlive: 30 * time.Second}).DialContext,
@@ -135,15 +198,83 @@ func newGateway(c Config, logger *slog.Logger) (http.Handler, *http.Transport, e
 			fail(400, "invalid_request", err.Error())
 			return
 		}
-		up, err := client.Do(out)
+		if input.Proxy != nil {
+			if _, err := input.Proxy.proxyURL(); err != nil {
+				fail(400, "invalid_request", err.Error())
+				return
+			}
+		}
+		hops := r.Header.Values(relayHopHeader)
+		if len(hops) > 0 && (len(hops) != 1 || hops[0] != "1" || input.Relay != "" || input.RelayURL != "") {
+			fail(400, "invalid_relay_hop", "only one relay hop is permitted")
+			return
+		}
+		if input.Relay != "" && input.RelayURL != "" {
+			fail(400, "invalid_relay", "provide only one of relay and relay_url")
+			return
+		}
+		endpoint := input.RelayURL
+		if endpoint != "" {
+			if err := validateRelayURL(endpoint); err != nil {
+				fail(400, "invalid_relay", "invalid relay_url")
+				return
+			}
+		} else if input.Relay != "" {
+			var ok bool
+			endpoint, ok = relays[input.Relay]
+			if !ok {
+				fail(400, "invalid_relay", "unknown relay alias")
+				return
+			}
+		}
+		if endpoint != "" {
+			output, status, code := relayForward(ctx, client, endpoint, input, c.MaxResponseBytes)
+			if code != "" {
+				logger.Error("relay failed", "request_id", requestID, "error_code", code)
+				fail(status, code, "relay request failed; acceptance of a write request is unknown")
+				return
+			}
+			output.RequestID = requestID
+			writeJSON(w, 200, output)
+			return
+		}
+		requestClient := client
+		proxyScheme := "direct"
+		proxyAuth := false
+		var proxyConnectStatus atomic.Int32
+		if input.Proxy != nil {
+			proxyURL, err := input.Proxy.proxyURL()
+			if err != nil {
+				fail(400, "invalid_request", err.Error())
+				return
+			}
+			// Keep proxy connections and credentials scoped to this request.
+			proxyTransport := transport.Clone()
+			proxyTransport.Proxy = http.ProxyURL(proxyURL)
+			proxyTransport.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, response *http.Response) error {
+				proxyConnectStatus.Store(int32(response.StatusCode))
+				return nil
+			}
+			defer proxyTransport.CloseIdleConnections()
+			proxyClient := *client
+			proxyClient.Transport = proxyTransport
+			requestClient = &proxyClient
+			proxyScheme = proxyURL.Scheme
+			proxyAuth = proxyURL.User != nil
+		}
+		started := time.Now()
+		up, err := requestClient.Do(out)
 		if err != nil {
 			status, code := 502, "upstream_error"
 			var timeout net.Error
 			if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
 				status, code = 504, "upstream_timeout"
 			}
-			logger.Error("forward failed", "request_id", requestID, "method", out.Method, "host", out.URL.Host, "error_code", code)
-			fail(status, code, "upstream request failed; acceptance of a write request is unknown")
+			cause := upstreamFailureMessage(err)
+			logger.Error("forward failed", "request_id", requestID, "method", out.Method, "host", out.URL.Host,
+				"error_code", code, "cause", cause, "proxy_scheme", proxyScheme, "proxy_auth", proxyAuth,
+				"proxy_connect_status", proxyConnectStatus.Load(), "duration_ms", time.Since(started).Milliseconds())
+			fail(status, code, cause+"; acceptance of a write request is unknown")
 			return
 		}
 		defer up.Body.Close()
@@ -170,6 +301,32 @@ func newGateway(c Config, logger *slog.Logger) (http.Handler, *http.Transport, e
 		writeJSON(w, 200, ForwardResponse{RequestID: requestID, StatusCode: up.StatusCode, Headers: headers, Body: body, BodyEncoding: encoding})
 	})
 	return h, transport, nil
+}
+
+// Report known causes without including signed URLs or proxy credentials.
+func upstreamFailureMessage(err error) string {
+	var dns *net.DNSError
+	var tlsErr *tls.CertificateVerificationError
+	var tlsRecordErr tls.RecordHeaderError
+	var timeout net.Error
+	switch {
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return "upstream request timed out"
+	case errors.As(err, &dns):
+		return "DNS lookup failed"
+	case errors.As(err, &tlsErr):
+		return "TLS certificate verification failed"
+	case errors.Is(err, http.ErrSchemeMismatch), errors.As(err, &tlsRecordErr):
+		return "unexpected response during TLS handshake"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.Is(err, syscall.ECONNRESET):
+		return "connection reset by peer"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "connection closed before response"
+	default:
+		return "upstream request failed"
+	}
 }
 
 func buildRequest(ctx context.Context, input ForwardRequest) (*http.Request, error) {
@@ -232,6 +389,11 @@ func buildRequest(ctx context.Context, input ForwardRequest) (*http.Request, err
 }
 
 func stripHopHeaders(headers http.Header) {
+	for name := range headers {
+		if strings.HasPrefix(strings.ToLower(name), "x-suffer-") {
+			delete(headers, name)
+		}
+	}
 	for _, value := range headers.Values("Connection") {
 		for _, name := range strings.Split(value, ",") {
 			headers.Del(strings.TrimSpace(name))

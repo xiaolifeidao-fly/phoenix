@@ -1,0 +1,197 @@
+"use client";
+
+import { usePathname } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import {
+  Alert, Button, Card, Col, DatePicker, Empty, Input, Progress, Row, Segmented, Select, Space, Statistic, Table, Tabs, Tag,
+  Tooltip, Typography,
+} from "antd";
+import { ReloadOutlined } from "@ant-design/icons";
+import dayjs, { type Dayjs } from "dayjs";
+import { dyDeviceApi, type DeadList, type Overview, type RecordPage, type RecordQuery, type RingKind, type RingOverview } from "./api";
+
+const STAT_DAYS = 40;
+const USAGE_DAYS = 7;
+const statsCalendar = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
+const errorText = (e: unknown) => (e instanceof Error ? e.message : "请求失败");
+const time = (ms: number) => (ms ? dayjs(ms).format("MM-DD HH:mm:ss") : "—");
+const kinds: { value: RingKind; label: string; table: string; unit: string }[] = [
+  { value: "session", label: "登录会话", table: "dy_session（附带 dy_device，只取 active）", unit: "会话" },
+  { value: "webdev", label: "Web 设备", table: "dy_web_device_customer（只取 ready）", unit: "设备" },
+];
+
+function duration(ms: number) {
+  if (!ms) return "—";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} 秒`;
+  if (s < 3600) return `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
+  return `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`;
+}
+
+function HourlyBars({ data }: { data: RingOverview["hourly"] }) {
+  const max = Math.max(1, ...data.map((h) => h.leased));
+  return (
+    <div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(24, minmax(0, 1fr))", gap: 4, alignItems: "end", height: 120 }}>
+        {data.map((h) => (
+          <Tooltip key={h.hour} title={`${h.hour}:00 · 发放 ${h.leased} 次`}>
+            <div style={{ height: "100%", display: "flex", alignItems: "flex-end" }}>
+              <div style={{ width: "100%", height: `${(h.leased / max) * 100}%`, minHeight: h.leased ? 2 : 0, background: "#1677ff", borderRadius: "3px 3px 0 0" }} />
+            </div>
+          </Tooltip>
+        ))}
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(24, minmax(0, 1fr))", gap: 4, fontSize: 12, color: "#8c8c8c", marginTop: 4 }}>
+        {data.map((h) => <span key={h.hour} style={{ textAlign: "center" }}>{h.hour % 3 === 0 ? h.hour : ""}</span>)}
+      </div>
+    </div>
+  );
+}
+
+export default function DyDevicePage() {
+  const active = usePathname() === "/integration/dy-device";
+  const [selectedDate, setDate] = useState<Dayjs | null>(null);
+  const today = dayjs(statsCalendar.format(new Date()));
+  const date = selectedDate ?? today;
+  const isToday = date.isSame(today, "day");
+  const dateText = isToday ? "" : date.format("YYYY-MM-DD");
+  const usageAvailable = !date.isBefore(today.subtract(USAGE_DAYS - 1, "day"), "day");
+  const [kind, setKind] = useState<RingKind>("session");
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [records, setRecords] = useState<RecordPage | null>(null);
+  const [dead, setDead] = useState<DeadList | null>(null);
+  const [query, setQuery] = useState<Omit<RecordQuery, "date" | "kind">>({ page: 1, size: 50, sort: "uses" });
+  const [search, setSearch] = useState("");
+  const [tab, setTab] = useState("records");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const loadOverview = useCallback(async () => {
+    setLoading(true); setError("");
+    try { setOverview(await dyDeviceApi.overview(dateText)); } catch (e) { setError(errorText(e)); } finally { setLoading(false); }
+  }, [dateText]);
+  const loadTab = useCallback(async () => {
+    try {
+      if (tab === "records") {
+        if (usageAvailable) setRecords(await dyDeviceApi.records({ ...query, kind, date: dateText }));
+        else setRecords(null);
+      } else setDead(await dyDeviceApi.dead(kind));
+    } catch (e) { setError(errorText(e)); }
+  }, [tab, query, kind, dateText, usageAvailable]);
+
+  useEffect(() => { if (active) void loadOverview(); }, [active, loadOverview]);
+  useEffect(() => { if (active) void loadTab(); }, [active, loadTab]);
+  useEffect(() => {
+    if (!active || !isToday) return;
+    const timer = setInterval(() => { void loadOverview(); void loadTab(); }, 15000);
+    return () => clearInterval(timer);
+  }, [active, isToday, loadOverview, loadTab]);
+
+  const meta = kinds.find((k) => k.value === kind)!;
+  const ring = overview?.rings.find((r) => r.kind === kind);
+  const live = ring?.live;
+  const nodeNames = live?.node_names?.join("、");
+  const day = ring?.day;
+  const dayLabel = isToday ? "今日" : date.format("M月D日");
+
+  return (
+    <Card title="DY 设备使用情况" extra={<Space wrap>
+      <DatePicker value={date} aria-label="统计日期（北京时间）" allowClear={false} showNow={false}
+        onChange={(d) => { if (d) { setDate(d.isSame(today, "day") ? null : d); setQuery((q) => ({ ...q, page: 1 })); } }}
+        disabledDate={(d) => d.isAfter(today, "day") || d.isBefore(today.subtract(STAT_DAYS - 1, "day"), "day")}
+        presets={[{ label: "今天", value: today }, { label: "昨天", value: today.subtract(1, "day") }, { label: "6 天前", value: today.subtract(USAGE_DAYS - 1, "day") }]} />
+      <Button icon={<ReloadOutlined />} onClick={() => { void loadOverview(); void loadTab(); }} loading={loading}>刷新</Button>
+    </Space>}>
+      <Space direction="vertical" size={16} style={{ width: "100%" }}>
+        {error && <Alert type="error" showIcon message={error} closable onClose={() => setError("")} />}
+        <Space wrap align="center">
+          <Segmented<RingKind> value={kind} onChange={(v) => { setKind(v); setQuery((q) => ({ ...q, page: 1 })); setSearch(""); }}
+            options={kinds.map((k) => {
+              const r = overview?.rings.find((x) => x.kind === k.value);
+              return { value: k.value, label: `${k.label}（${r?.live.total ?? 0}）` };
+            })} />
+          <Typography.Text type="secondary">{meta.table}</Typography.Text>
+        </Space>
+
+        {overview && live && live.total === 0 && !live.version && (
+          <Alert type="info" showIcon message="还没有建环：blade-dy 服务启动并有人取号后才会出现数据。" />
+        )}
+
+        <Row gutter={[16, 16]}>
+          <Col xs={12} md={8} xl={4}>
+            <Statistic title={`环内${meta.unit}`} value={live?.total ?? 0} loading={!overview} />
+            <Typography.Text type="secondary">{live?.pending ? `新版本 ${live.pending_total} 条，下一圈生效` : `建环于 ${time(live?.built_at ?? 0)}`}</Typography.Text>
+          </Col>
+          <Col xs={12} md={8} xl={4}>
+            <Statistic title="当前圈" value={live?.round ?? 0} prefix="第" suffix="圈" loading={!overview} />
+            {live && <Tooltip title={`位置 ${live.position} / ${live.total}`}><Progress percent={live.progress} size="small" /></Tooltip>}
+          </Col>
+          <Col xs={12} md={8} xl={4}>
+            <Statistic title="上一圈耗时" value={duration(live?.last_round_ms ?? 0)} loading={!overview} />
+            <Typography.Text type="secondary">本圈开始 {time(live?.round_started_at ?? 0)}</Typography.Text>
+          </Col>
+          <Col xs={12} md={8} xl={4}>
+            <Statistic title="取号节点" value={live?.nodes ?? 0} loading={!overview} />
+            <Typography.Text type="secondary" ellipsis={{ tooltip: nodeNames }}>{nodeNames || "30 秒内无节点取号"}</Typography.Text>
+          </Col>
+          <Col xs={12} md={8} xl={4}>
+            <Statistic title={`${dayLabel}发放次数`} value={day?.leased ?? 0} loading={!overview} />
+            <Typography.Text type="secondary">完成 {day?.rounds ?? 0} 圈</Typography.Text>
+          </Col>
+          <Col xs={12} md={8} xl={4}>
+            <Statistic title={`${dayLabel}失效上报`} value={day?.reported ?? 0} valueStyle={day?.reported ? { color: "#cf1322" } : undefined} loading={!overview} />
+            <Typography.Text type="secondary">跳过：失效 {day?.skipped_dead ?? 0} · 将到期 {day?.skipped_exp ?? 0} · 回表不可用 {day?.load_dead ?? 0}</Typography.Text>
+          </Col>
+        </Row>
+        <Typography.Text type="secondary">
+          当前跳过 {live?.dead ?? 0} 条（上报失效或被改为不可用，所有节点立即生效）
+          {isToday ? " · 每 15 秒自动刷新" : " · 环状态为实时数据，其余为所选日期"}
+        </Typography.Text>
+
+        <Card size="small" title={`${dayLabel}每小时发放次数`}>
+          {ring ? <HourlyBars data={ring.hourly} /> : <Empty />}
+        </Card>
+
+        <Tabs activeKey={tab} onChange={setTab} items={[
+          {
+            key: "records", label: `${dayLabel}${meta.unit}使用`,
+            children: !usageAvailable
+              ? <Alert type="info" showIcon message={`单条记录的使用明细只保留最近 ${USAGE_DAYS} 天，请选择更近的日期。`} />
+              : <Space direction="vertical" style={{ width: "100%" }}>
+                <Space wrap>
+                  <Select style={{ width: 160 }} value={query.sort} onChange={(v) => setQuery((q) => ({ ...q, sort: v, page: 1 }))}
+                    options={[{ value: "uses", label: "按发放次数" }, { value: "reports", label: "按失效上报" }, { value: "id", label: "按 ID" }]} />
+                  <Input.Search style={{ width: 220 }} placeholder={`搜索${meta.unit} ID`} allowClear value={search} onChange={(e) => setSearch(e.target.value)}
+                    onSearch={(v) => setQuery((q) => ({ ...q, q: v.trim(), page: 1 }))} />
+                  {records && <Typography.Text type="secondary">
+                    共 {records.total} 条，发放 {records.total_uses} 次，单条 {records.min_uses}–{records.max_uses} 次（平均 {records.avg_uses}），失效上报 {records.reported} 条
+                  </Typography.Text>}
+                </Space>
+                <Table rowKey="id" size="small" dataSource={records?.items ?? []} loading={!records}
+                  locale={{ emptyText: <Empty description="当天没有发放记录" /> }}
+                  pagination={{ current: query.page, pageSize: query.size, total: records?.total ?? 0, showSizeChanger: true, pageSizeOptions: [20, 50, 100, 200],
+                    onChange: (page, size) => setQuery((q) => ({ ...q, page, size })) }}
+                  columns={[
+                    { title: `${meta.unit} ID`, dataIndex: "id" },
+                    { title: "发放次数", dataIndex: "uses", align: "right" },
+                    { title: "失效上报", dataIndex: "reports", align: "right", render: (n: number) => n ? <Typography.Text type="danger">{n}</Typography.Text> : 0 },
+                    { title: "当前", render: (_, r) => r.dead ? <Tooltip title={`${time(r.dead_at)} 起跳过`}><Tag color="red">跳过中</Tag></Tooltip> : <Tag color="green">轮询中</Tag> },
+                  ]} />
+              </Space>,
+          },
+          {
+            key: "dead", label: `当前跳过（${live?.dead ?? 0}）`,
+            children: <Table rowKey="id" size="small" dataSource={dead?.items ?? []} loading={!dead}
+              locale={{ emptyText: <Empty description="没有被跳过的记录" /> }}
+              pagination={{ pageSize: 50, hideOnSinglePage: true }}
+              footer={() => dead && dead.total > dead.items.length ? `仅显示最近 ${dead.items.length} 条，共 ${dead.total} 条` : null}
+              columns={[
+                { title: `${meta.unit} ID`, dataIndex: "id" },
+                { title: "开始跳过", dataIndex: "dead_at", render: time },
+              ]} />,
+          },
+        ]} />
+      </Space>
+    </Card>
+  );
+}

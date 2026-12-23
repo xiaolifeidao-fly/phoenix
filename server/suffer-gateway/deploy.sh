@@ -39,6 +39,15 @@ if [[ ! -f "$CONFIG_FILE" ]]; then
 fi
 
 BACKUP="$(mktemp -d "$APP_DIR/backups/deploy.XXXXXXXX")"
+KEEP_BACKUP=false
+cleanup_backup() {
+  if [[ "$KEEP_BACKUP" == true ]]; then
+    echo "Recovery backup retained: $BACKUP" >&2
+  elif ! { rm -f -- "$BACKUP/suffer-gateway" "$BACKUP/suffer-gateway.service" && rmdir -- "$BACKUP"; }; then
+    echo "Could not remove temporary backup: $BACKUP" >&2
+  fi
+}
+trap cleanup_backup EXIT
 [[ ! -f "$APP_DIR/suffer-gateway" ]] || cp -p "$APP_DIR/suffer-gateway" "$BACKUP/suffer-gateway"
 [[ ! -f "$UNIT_FILE" ]] || cp -p "$UNIT_FILE" "$BACKUP/suffer-gateway.service"
 WAS_ACTIVE=false
@@ -46,20 +55,22 @@ if systemctl is-active --quiet suffer-gateway.service; then WAS_ACTIVE=true; fi
 rollback() {
   result=$?
   trap - ERR
-  set +e
+  restored=true
   echo "Deployment failed; restoring previous executable/service from $BACKUP" >&2
-  systemctl stop suffer-gateway.service
+  systemctl stop suffer-gateway.service || restored=false
   if [[ -f "$BACKUP/suffer-gateway" ]]; then
-    install -m 0755 "$BACKUP/suffer-gateway" "$APP_DIR/suffer-gateway"
+    install -m 0755 "$BACKUP/suffer-gateway" "$APP_DIR/suffer-gateway" || restored=false
   fi
   if [[ -f "$BACKUP/suffer-gateway.service" ]]; then
-    install -m 0644 "$BACKUP/suffer-gateway.service" "$UNIT_FILE"
+    install -m 0644 "$BACKUP/suffer-gateway.service" "$UNIT_FILE" || restored=false
   fi
-  systemctl daemon-reload
-  if [[ "$WAS_ACTIVE" == true ]]; then systemctl start suffer-gateway.service; fi
+  systemctl daemon-reload || restored=false
+  if [[ "$WAS_ACTIVE" == true ]]; then systemctl start suffer-gateway.service || restored=false; fi
+  if [[ "$restored" == true ]]; then KEEP_BACKUP=false; fi
   echo 'Configuration was preserved. On a first deployment, the failed installation is left stopped for inspection.' >&2
   exit "$result"
 }
+KEEP_BACKUP=true
 trap rollback ERR
 if [[ "$WAS_ACTIVE" == true ]]; then systemctl stop suffer-gateway.service; fi
 install -m 0755 "$SCRIPT_DIR/suffer-gateway" "$APP_DIR/suffer-gateway.new"
@@ -70,6 +81,7 @@ install -m 0644 "$SCRIPT_DIR/suffer-gateway.service" "$UNIT_FILE"
 systemctl daemon-reload
 bash "$APP_DIR/start.sh"
 systemctl enable suffer-gateway.service
+KEEP_BACKUP=false
 trap - ERR
-echo "Deployment succeeded. Backup: $BACKUP"
+echo "Deployment succeeded."
 echo "Logs: journalctl -u suffer-gateway.service -f"

@@ -2,6 +2,7 @@
 
 import {
   AccountBookOutlined,
+  ApiOutlined,
   ApartmentOutlined,
   AppstoreOutlined,
   BarChartOutlined,
@@ -151,6 +152,19 @@ export const navTree: NavNode[] = [
         icon: <CalculatorOutlined />,
         label: "利润试算",
       },
+    ],
+  },
+  {
+    key: "integration",
+    icon: <ApiOutlined />,
+    label: "对接管理",
+    caption: "INTEGRATION",
+    tone: "blue",
+    children: [
+      { key: "/integration/dy-inventory", icon: <AppstoreOutlined />, label: "DY 设备库存" },
+      { key: "/integration/dy-device", icon: <MonitorOutlined />, label: "DY 设备使用情况" },
+      { key: "/integration/dy-debug", icon: <ControlOutlined />, label: "DY 接口调试" },
+      { key: "/integration/dy-ip", icon: <GlobalOutlined />, label: "DY 代理 IP 管理" },
     ],
   },
   // 暂时隐藏：系统设置（租户管理 / 角色资源）

@@ -1,6 +1,6 @@
 # suffer-gateway
 
-独立 Go 通用 HTTP 转发 API，部署在能访问公网的 ECS。K8s 通过 ECS 内网调用，不需要网关鉴权。不依赖数据库、Redis 或其他 Phoenix 模块。
+独立 Go 通用 HTTP 转发 API，默认由接收请求的 ECS 直接访问目标；请求省略 `relay_url` 和 `relay` 时直接执行。也支持显式选择单跳下级网关：无外网 K8s → 东京 A → 杭州 B → 结构化正向代理 → 目标。A/B 使用同一份程序。不依赖数据库、Redis 或其他 Phoenix 模块。
 
 ## 接口
 
@@ -28,10 +28,43 @@
 | `body` | 可选。字符串按解码后的文本发送；对象、数组、数字、布尔值、null 按 JSON 原文发送。不传表示空请求体，`null` 表示发送文本 `null` |
 | `body_encoding` | 可选，`text`（默认）或 `base64`；base64 时 body 必须是 Base64 字符串，解码为字节后发送 |
 | `timeout_ms` | 可选，0/省略采用服务默认超时；覆盖连接、TLS、响应头和完整响应体读取。不能超过服务配置上限 |
+| `relay_url` | 推荐，可选字符串；本次请求的完整 `http(s)://HOST[:PORT]/forward` 下级网关地址。省略或空字符串默认由当前网关执行，不需要配置映射；与非空 `relay` 同传返回 400 |
+| `relay` | 兼容旧调用的可选 alias，非空时查询服务配置 `relays`；未知 alias 返回 400 |
+| `proxy` | 可选，仅对本次请求生效的正向代理。传入时须提供 `port`（1–65535 的整数）及 `ip`（IPv4 或 IPv6 地址）或 `host`（DNS 主机名）。`scheme` 支持 `http`（默认）、`https`、`socks5` 和 `socks5h`。`username`、`password` 同时提供或同时省略 |
 
 普通 JSON body 若未传 Content-Type 自动设为 `application/json`；字符串 body 的 Content-Type 由调用方指定。表单中的字段值应先 URL 编码，不能直接拼接未编码的链接或 key。multipart 可以将完整 multipart 字节 Base64 编码，Content-Type 中指定对应 boundary。
 
 HTTP Host/TLS SNI 由 url 确定，Content-Length 由实际请求体计算，这两个 header 参数不会覆盖它们。逐跳头（Connection、Transfer-Encoding 等）按 HTTP 规范移除。外层请求的 headers 不会自动带给目标，平台鉴权请显式放在参数 headers/body 中。
+
+指定 `proxy` 时，`url` 仍填目标接口的完整 URL。HTTP 和 HTTPS 目标都支持。通过 HTTP 或 HTTPS 代理访问 HTTPS 目标时使用 CONNECT 隧道，网关仍校验目标 TLS 证书。代理认证和目标接口认证分别传入 `proxy` 和 `headers`（或目标需要的 `body`）。省略 `proxy` 时由 ECS 直连；指定代理后，代理不可用时不会回退直连。
+
+### 可选 A → B 单跳模式
+
+默认 `config.example.json`、`config.a.example.json` 和 `config.b.example.json` 都没有 B 地址映射（`relays` 为空或省略），无路由字段时默认 direct。将 A/B 示例的监听地址分别替换成各自实际内网地址即可。
+
+推荐由 blade-dy 在每次请求中传 `relay_url`，例如 `http://B_HOST:18080/forward`；同一个 A 可以连续接受 B1、B2 和 direct 请求。A 不预存 B 地址或任务信息，不保存请求路由、不维护 B 路由缓存或任务队列，也不将 relay URL 写入日志。URL 必须是完整 HTTP(S) `/forward` 地址：禁止 userinfo、query（包括空 `?`）、fragment、opaque、编码的 raw path 和其他路径；端口如指定须为 1–65535，HTTP/HTTPS 默认端口可省略。参数错误返回固定错误文本，不回显 URL 或凭据。
+
+```json
+{
+  "relay_url": "http://B_HOST:18080/forward",
+  "url": "https://TARGET_HOST/api",
+  "method": "POST",
+  "headers": {"Content-Type":"application/x-www-form-urlencoded"},
+  "body": "key=PLATFORM_KEY&action=balance",
+  "timeout_ms": 15000,
+  "proxy": {"host":"PROXY_HOST","port":3128,"scheme":"http","username":"PROXY_USER","password":"PROXY_PASSWORD"}
+}
+```
+
+A 先校验 URL、method、重复 headers、body/base64、timeout 及 proxy，再校验本次 relay_url（旧 alias 则查询兼容映射）。A 不使用目标 `proxy` 连接 B；它通过自身网络连接 B，并在转交前清空 `relay` 和 `relay_url`。B 使用原结构化 proxy 访问目标。GetIP 请求可以省略 proxy，让 B 直接出网；调用方也可对 GetIP 提供静态 proxy。其他需要代理的目标显式带上 proxy。原 URL/query、headers、body 原始字节和代理凭据会按原协议转交，响应只保留一层 ForwardResponse。
+
+内部头 `X-Suffer-Relay-Hop: 1` 限制为单跳；收到 hop 后再指定非空 relay 或 relay_url，或外层 hop 值重复/非法，返回 400。自指向 A 的地址也只进入一次下级执行，不会递归转发。所有 `X-Suffer-*` 及逐跳 header 在目标请求/目标响应中移除。A 和 B 都不跟随重定向、不读取环境代理、不自动重试；B 断开、超时、返回外层 3xx、畸形 JSON 或超限响应时，A 返回 502/504，始终不回退 A 直接访问目标。目标返回的 3xx 仍保留为 ForwardResponse.status_code。
+
+超时沿用原请求 context 的剩余预算，并将剩余毫秒数传给 B；A 取消时取消至 B 的请求，B 随后取消目标请求。建议 A/B 配置相同的请求超时上限，客户端 HTTP 超时略大于 timeout_ms。B 错误响应正文不会透传或写日志；错误不包含目标签名 query、请求正文、密钥或代理凭据。A 的 request_id 作为最终返回 ID。
+
+A 的 `max_response_bytes` 校验解码后的目标 body，支持 8 MiB 原始二进制响应产生的较大 Base64 envelope；外层 JSON 限制为 `min(6 * max_response_bytes + 1 MiB, 128 MiB)`，额外容纳转义和 headers，并具有独立硬上限。A/B 的 `max_request_bytes` 都针对完整 JSON，B 应为转交时新增的元数据留出余量。默认响应限制 32 MiB。
+
+兼容附注：旧调用仍可在配置中显式添加 `"relays":{"hangzhou":"http://B_HOST:18080/forward"}` 并发送 `"relay":"hangzhou"`。旧 alias 与动态地址使用同一 URL 校验；示例配置和新接入均推荐请求级 `relay_url`，二者同时非空返回 400。
 
 ### 返回结果
 
@@ -74,9 +107,21 @@ curl http://127.0.0.1:18080/forward \
 curl http://127.0.0.1:18080/forward \
   -H 'Content-Type: application/json' \
   -d '{"url":"https://httpbin.org/delete","method":"DELETE","headers":{"Authorization":"Bearer PLATFORM_TOKEN"}}'
+
+# 经 HTTP 正向代理访问目标；无认证代理只传 ip 和 port
+curl http://127.0.0.1:18080/forward \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://httpbin.org/get","method":"GET","proxy":{"ip":"192.0.2.10","port":3128,"username":"PROXY_USER","password":"PROXY_PASSWORD"}}'
 ```
 
 ## 构建和 ECS 部署
+
+### 从旧版升级
+
+- 旧版 `/etc/suffer-gateway/config.json` 可以继续使用，无需补充 `relays`。显式设置的请求大小上限保持原值。省略 `max_request_bytes` 时，新版默认上限从 16 MiB 提高到 32 MiB。
+- Barry 的表单请求继续使用原有 `POST /forward`。网关会移除转发请求和响应中的 `X-Suffer-*` 头。调用方应使用 HTTP 状态码和错误码判断失败，部分错误说明已细化。
+- 单网关部署先升级网关，再启用 blade-dy 的代理请求。使用两台网关时，先升级 B，再升级 A。部署脚本会重启服务，建议在低流量时段操作并保留旧发布包和配置。
+- 手动回退前，先停用依赖新字段的调用。旧程序无法解析含 `relays` 的配置文件，回退时需恢复旧配置。
 
 ### 一键脚本（推荐）
 
@@ -107,7 +152,22 @@ vi config.json
 ./deploy.sh ./config.json
 ```
 
-ECS 需要 Bash、systemd、curl、flock（util-linux），部署账号需 root 或 sudo 权限，无需安装 Go。升级上传新包、解压后直接执行 `./deploy.sh`。`/etc/suffer-gateway/config.json` 已存在时始终保留，即便传入另一个配置也不会覆盖。部署前会执行新程序的 `-check-config`；架构错误或配置错误不会停止旧服务。更新时有短暂重启窗口；健康检查失败会恢复旧二进制与旧 unit，旧服务原本运行才会重新启动。首次部署失败则服务保持停止，文件保留供排查。备份保存在 `/opt/suffer-gateway/backups/`，不自动清理。
+ECS 需要 Bash、systemd、curl、flock（util-linux），部署账号需 root 或 sudo 权限，无需安装 Go。升级执行 `./deploy.sh` 时会沿用现有的 `/etc/suffer-gateway/config.json`。脚本先执行新程序的 `-check-config`，校验通过后再重启服务。健康检查失败时会恢复旧二进制和旧 unit，原来运行的服务会重新启动。首次部署失败时服务保持停止，已安装文件留供排查。
+
+升级时可以直接通过 SSH 解压，命令退出后会清理本次的临时解压目录。以下命令在本地打包目录执行，以 amd64 为例：
+
+```bash
+ssh root@ECS '
+  set -eu
+  release_dir=$(mktemp -d /tmp/suffer-gateway-release.XXXXXX)
+  cleanup() { rm -rf -- "$release_dir"; }
+  trap cleanup EXIT
+  tar -xzf - -C "$release_dir"
+  "$release_dir/suffer-gateway-linux-amd64/deploy.sh"
+' < dist/suffer-gateway-linux-amd64.tar.gz
+```
+
+正常升级或成功回滚后，脚本会删除本次的临时备份。回滚未能完成时，脚本会打印保留的备份路径，供手动恢复。
 
 部署后管理：
 
@@ -151,7 +211,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/suffer-gateway 
 }
 ```
 
-请求大小限制针对完整外层 JSON（Base64 本身也占容量）；响应大小限制针对上游原始字节，JSON/Base64 包装后会更大。配置变化需重启。公网访问直接使用 ECS 网络，不读取 HTTP_PROXY/HTTPS_PROXY。服务不限制目标域名、不做应用层鉴权，部署时监听内网地址，安全组允许 K8s 实际来源访问该端口。
+请求大小限制针对完整外层 JSON（Base64 本身也占容量）；响应大小限制针对上游原始字节，JSON/Base64 包装后会更大。配置变化需重启。未传 `proxy` 时直接使用 ECS 网络，不读取 HTTP_PROXY/HTTPS_PROXY。服务不限制目标域名、不做应用层鉴权，部署时监听内网地址，安全组允许 K8s 实际来源访问该端口。
 
 上传二进制、config.example.json 和 suffer-gateway.service 至 ECS，在上传目录执行：
 

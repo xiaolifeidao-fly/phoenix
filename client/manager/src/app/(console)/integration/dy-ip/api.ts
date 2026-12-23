@@ -1,0 +1,50 @@
+import { instance, unwrapApiResponse, type ApiResponse } from "@/utils/axios";
+
+export interface InstanceStats { name: string; calls: number; fetched: number; errors: number; last_error: string }
+export interface InstanceConfig {
+  name: string; api: string; akey?: string; endpoint: string; interval_sec: number; count: number;
+  timespan: number; area: string; disabled: boolean; remark: string; updated_at?: number;
+}
+export interface InstanceView extends InstanceConfig { akey_masked: string; paused: string; paused_sec: number; today: InstanceStats }
+export interface InstanceList { items: InstanceView[]; default_endpoint: boolean; config_fallback: number }
+export interface PoolStatus {
+  active: number; valid: number; suspect: number; target: number; leader: string; demand: number;
+  use_min: number; use_max: number; use_avg: number; instances: number;
+}
+export interface DayStats {
+  acquire: number; miss: number; fetch_calls: number; fetch_err: number; fetched: number; admitted: number;
+  expired: number; suspect: number; evicted: number; reinstated: number; report_fail: number;
+}
+export interface Overview {
+  date: string; today: boolean; pool: PoolStatus; day: DayStats;
+  hourly: { hour: number; acquire: number; fetched: number }[]; instances: InstanceStats[];
+}
+export interface ProxyView {
+  addr: string; inst: string; area: string; state: "active" | "suspect"; uses: number;
+  fails: number; fetched_at: number; expire_at: number; remaining: number;
+}
+
+const base = "/integration/dy-ip";
+async function get<T>(path: string, params?: object) {
+  const { data } = await instance.get<ApiResponse<T>>(base + path, { params });
+  return unwrapApiResponse(data);
+}
+async function post<T>(path: string, body: object) {
+  const { data } = await instance.post<ApiResponse<T>>(base + path, body, { timeout: 20000 });
+  return unwrapApiResponse(data);
+}
+
+export const dyIpApi = {
+  overview: (date: string) => get<Overview>("/overview", { date }),
+  proxies: () => get<ProxyView[]>("/proxies"),
+  instances: () => get<InstanceList>("/instances"),
+  saveInstance: (input: InstanceConfig) => post<null>("/instances/save", input),
+  deleteInstance: (name: string) => post<null>("/instances/delete", { name }),
+  resumeInstance: (name: string) => post<null>("/instances/resume", { name }),
+};
+
+export const pauseReasons: Record<string, string> = {
+  "12002": "调用过频", "12009": "暂无可用 IP", "12001": "akey 错误", "12003": "参数错误",
+  "12007": "终端 IP 未绑定", "12010": "设备未授权", "12004": "实例不存在或过期", "12005": "实例已过期",
+  "12006": "实例被冻结", "12008": "额度已用完", network: "网络错误",
+};

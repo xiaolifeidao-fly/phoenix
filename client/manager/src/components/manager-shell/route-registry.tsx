@@ -101,6 +101,10 @@ export const routeRegistry: Record<string, ComponentType<any>> = {
       (m) => ({ default: m.ManualWithdrawApprovalPanel }),
     ),
   ),
+  "/integration/dy-inventory": lazyPanel(() => import("@/app/(console)/integration/dy-inventory/page")),
+  "/integration/dy-device": lazyPanel(() => import("@/app/(console)/integration/dy-device/page")),
+  "/integration/dy-debug": lazyPanel(() => import("@/app/(console)/integration/dy-debug/page")),
+  "/integration/dy-ip": lazyPanel(() => import("@/app/(console)/integration/dy-ip/page")),
   "/reconciliation/workbench": lazyPanel(() =>
     import(
       "@/app/(console)/reconciliation/workbench/components/ReconciliationWorkbenchPanel"

@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func testConfig() Config {
@@ -163,6 +165,144 @@ func TestRedirectNotFollowedAndMultipleDestinations(t *testing.T) {
 	}
 }
 
+func TestHTTPForwardViaProxy(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "direct")
+	}))
+	defer target.Close()
+	targetURL := target.URL + "/target?a=1"
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.URL.String() != targetURL || r.Method != "POST" || string(body) != "action=balance" {
+			t.Error("proxy did not receive the original target URL, method and body")
+		}
+		if r.Header.Get("Authorization") != "Bearer platform-token" {
+			t.Error("proxy authentication replaced target authentication")
+		}
+		io.WriteString(w, r.Header.Get("Proxy-Authorization"))
+	}))
+	defer proxy.Close()
+	addr := proxy.Listener.Addr().(*net.TCPAddr)
+	gateway := testGateway(t, testConfig())
+	password := "p:/?#@ss"
+	input := ForwardRequest{
+		URL: targetURL, Method: "POST", Body: json.RawMessage(`"action=balance"`),
+		Headers: map[string]HeaderValues{
+			"Authorization":       {"Bearer platform-token"},
+			"Proxy-Authorization": {"ignored"},
+		},
+		Proxy: &ForwardProxy{IP: addr.IP.String(), Port: addr.Port, Username: "u@ser", Password: &password},
+	}
+	wantAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte("u@ser:p:/?#@ss"))
+	status, output := forward(t, gateway, input)
+	if status != 200 || output.StatusCode != 200 || output.Body != wantAuth {
+		t.Fatal("HTTP proxy did not receive the supplied credentials")
+	}
+	input.Proxy.Username, input.Proxy.Password = "", nil
+	status, output = forward(t, gateway, input)
+	if status != 200 || output.StatusCode != 200 || output.Body != "" {
+		t.Fatal("request without proxy credentials did not go through anonymously")
+	}
+	input.Proxy = nil
+	status, output = forward(t, gateway, input)
+	if status != 200 || output.StatusCode != 200 || output.Body != "direct" {
+		t.Fatal("request without proxy did not connect directly")
+	}
+}
+
+func TestHTTPSForwardViaProxy(t *testing.T) {
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Proxy-Authorization") != "" || r.Header.Get("Authorization") != "Bearer platform-token" {
+			t.Error("target received incorrect authentication headers")
+		}
+		io.WriteString(w, "target")
+	}))
+	defer target.Close()
+	targetAddr := target.Listener.Addr().String()
+	wantAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte("user:pass"))
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "CONNECT" || r.Host != targetAddr || r.Header.Get("Authorization") != "" {
+			t.Error("unexpected CONNECT request")
+			w.WriteHeader(400)
+			return
+		}
+		if r.Header.Get("Proxy-Authorization") != wantAuth {
+			w.WriteHeader(407)
+			return
+		}
+		upstream, err := net.DialTimeout("tcp", targetAddr, time.Second)
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(502)
+			return
+		}
+		defer upstream.Close()
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		if _, err := rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := rw.Flush(); err != nil {
+			t.Error(err)
+			return
+		}
+		done := make(chan struct{})
+		go func() {
+			io.Copy(upstream, rw.Reader)
+			upstream.Close()
+			close(done)
+		}()
+		io.Copy(conn, upstream)
+		conn.Close()
+		<-done
+	}))
+	defer proxy.Close()
+	var logs bytes.Buffer
+	h, transport, err := newGateway(testConfig(), slog.New(slog.NewJSONHandler(&logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer transport.CloseIdleConnections()
+	transport.TLSClientConfig = target.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	gateway := httptest.NewServer(h)
+	defer gateway.Close()
+	addr := proxy.Listener.Addr().(*net.TCPAddr)
+	password := "pass"
+	input := ForwardRequest{
+		URL: target.URL, Method: "GET", Headers: map[string]HeaderValues{"Authorization": {"Bearer platform-token"}},
+		Proxy: &ForwardProxy{Host: "localhost", Scheme: "http", Port: addr.Port, Username: "user", Password: &password},
+	}
+	status, output := forward(t, gateway, input)
+	if status != 200 || output.StatusCode != 200 || output.Body != "target" {
+		t.Fatal("HTTPS request did not reach the target through the authenticated tunnel")
+	}
+	password = "rejected-test-proxy-password"
+	status, output = forward(t, gateway, input)
+	if status != 502 {
+		t.Fatalf("expected proxy rejection without direct fallback; got %d", status)
+	}
+	var entry struct {
+		RequestID          string `json:"request_id"`
+		ProxyScheme        string `json:"proxy_scheme"`
+		ProxyAuth          bool   `json:"proxy_auth"`
+		ProxyConnectStatus int    `json:"proxy_connect_status"`
+	}
+	if err := json.Unmarshal(logs.Bytes(), &entry); err != nil {
+		t.Fatalf("expected a proxy failure log: %v", err)
+	}
+	if entry.RequestID != output.RequestID || entry.ProxyScheme != "http" || !entry.ProxyAuth || entry.ProxyConnectStatus != http.StatusProxyAuthRequired {
+		t.Fatalf("unexpected proxy failure diagnostics: %+v", entry)
+	}
+	if strings.Contains(logs.String(), password) {
+		t.Fatal("proxy password leaked into the log")
+	}
+}
+
 func TestValidationAndLimits(t *testing.T) {
 	gateway := testGateway(t, testConfig())
 	for _, payload := range []string{
@@ -177,6 +317,14 @@ func TestValidationAndLimits(t *testing.T) {
 		`{"url":"http://example.com","method":"POST","body":{},"body_encoding":"base64"}`,
 		`{"url":"http://example.com","method":"GET","timeout_ms":-1}`,
 		`{"url":"http://example.com","method":"GET","timeout_ms":999999}`,
+		`{"url":"http://example.com","method":"GET","proxy":{"ip":"example.com","port":8080}}`,
+		`{"url":"http://example.com","method":"GET","proxy":{"ip":"127.0.0.1","host":"example.com","port":8080}}`,
+		`{"url":"http://example.com","method":"GET","proxy":{"host":"example.com/path","port":8080}}`,
+		`{"url":"http://example.com","method":"GET","proxy":{"ip":"127.0.0.1","scheme":"ftp","port":8080}}`,
+		`{"url":"http://example.com","method":"GET","proxy":{"ip":"127.0.0.1","port":0}}`,
+		`{"url":"http://example.com","method":"GET","proxy":{"ip":"127.0.0.1","port":65536}}`,
+		`{"url":"http://example.com","method":"GET","proxy":{"ip":"127.0.0.1","port":8080,"password":"pass"}}`,
+		`{"url":"http://example.com","method":"GET","proxy":{"ip":"127.0.0.1","port":8080,"username":"user"}}`,
 		`{"url":"http://example.com","method":"GET","unknown":true}`,
 		`{"url":"http://example.com","method":"GET"} {}`,
 	} {
