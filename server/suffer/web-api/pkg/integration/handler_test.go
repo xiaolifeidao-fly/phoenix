@@ -62,6 +62,7 @@ func TestDYVideoDebug(t *testing.T) {
 		{"web_first", `{"videoId":"7480000000000000001"}`, `{"code":0,"data":{"degrade":false}}`, "?mode=web", "/blade-dy/dy/video/get"},
 		{"web_default", `{"videoId":"7480000000000000001"}`, `{"code":0,"data":{"degrade":false}}`, "?mode=web&degrade=false", "/blade-dy/dy/video/get?degrade=false"},
 		{"web_degrade", `{"videoId":"7480000000000000001"}`, `{"code":0,"data":{"degrade":true}}`, "?mode=web&degrade=true&token=private", "/blade-dy/dy/video/get?degrade=true"},
+		{"video_convert", `{"businessKey":"复制 https://v.douyin.com/fixture/ 分享"}`, `{"code":0,"data":{"dataStatus":"SUCCESS","convertValue":"7685979126851757241","property":{"type":"video","url":"https://www.douyin.com/video/7685979126851757241"}},"error":null}`, "?mode=convert&token=private", "/blade-dy/dy/video/convert"},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			viper.Reset()

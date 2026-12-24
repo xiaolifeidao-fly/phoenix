@@ -27,8 +27,9 @@ type Handler struct{}
 var dyDebugPaths = []string{"/douyin/user/convert", "/douyin/user/convert_uid", "/douyin/user/info", "/douyin/video", "/douyin/following/list"}
 
 const (
-	dyVideoWeb = "/dy/video/get"
-	dyVideoAPI = "/dy/video/getByApi"
+	dyVideoConvert = "/dy/video/convert"
+	dyVideoWeb     = "/dy/video/get"
+	dyVideoAPI     = "/dy/video/getByApi"
 )
 
 // Only translate known registration reasons. Upstream error details can contain credentials.
@@ -133,10 +134,12 @@ func forward(path string) gin.HandlerFunc {
 }
 
 func callBlade(c *gin.Context, path string) (json.RawMessage, error) {
-	// Reuse the video debug permission. Only these two fixed targets can be selected.
+	// Reuse the video debug permission. Only fixed targets can be selected.
 	videoDebug := path == "/douyin/video"
 	if videoDebug {
 		switch c.Query("mode") {
+		case "convert":
+			path = dyVideoConvert
 		case "web":
 			path = dyVideoWeb
 		case "api":
@@ -144,7 +147,7 @@ func callBlade(c *gin.Context, path string) (json.RawMessage, error) {
 		case "":
 			// Preserve the original endpoint for existing clients.
 		default:
-			return nil, errors.New("视频详情查询方式无效")
+			return nil, errors.New("视频调试方式无效")
 		}
 	}
 	traceID, diagnostics := beginDYDiagnostics(c, path)

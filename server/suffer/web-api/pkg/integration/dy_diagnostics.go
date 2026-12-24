@@ -28,7 +28,7 @@ const dyTraceHeader = "X-Blade-Trace-ID"
 var dyTracePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,96}$`)
 
 func isDYDebug(path string) bool {
-	return path == dyVideoWeb || path == dyVideoAPI || slices.Contains(dyDebugPaths, path)
+	return path == dyVideoConvert || path == dyVideoWeb || path == dyVideoAPI || slices.Contains(dyDebugPaths, path)
 }
 
 // Correlation is always enabled; diagnostics are independently opt-in.
