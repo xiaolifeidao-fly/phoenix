@@ -60,6 +60,8 @@ func TestDYVideoDebug(t *testing.T) {
 		{"upstream_error", `{"aweme_id":"7480000000000000001"}`, `{"code":1,"error":"upstream_unavailable"}`, "", "/blade-dy/douyin/video"},
 		{"api_only", `{"videoId":"7480000000000000001"}`, `{"code":0,"data":{"degrade":true,"nowNum":9007199254740993}}`, "?mode=api&token=private", "/blade-dy/dy/video/getByApi"},
 		{"web_first", `{"videoId":"7480000000000000001"}`, `{"code":0,"data":{"degrade":false}}`, "?mode=web", "/blade-dy/dy/video/get"},
+		{"web_default", `{"videoId":"7480000000000000001"}`, `{"code":0,"data":{"degrade":false}}`, "?mode=web&degrade=false", "/blade-dy/dy/video/get?degrade=false"},
+		{"web_degrade", `{"videoId":"7480000000000000001"}`, `{"code":0,"data":{"degrade":true}}`, "?mode=web&degrade=true&token=private", "/blade-dy/dy/video/get?degrade=true"},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			viper.Reset()

@@ -6,7 +6,7 @@ import {
   Alert, Button, Card, Col, DatePicker, Empty, Input, Progress, Row, Segmented, Select, Space, Statistic, Table, Tabs, Tag,
   Tooltip, Typography,
 } from "antd";
-import { ReloadOutlined } from "@ant-design/icons";
+import { InfoCircleOutlined, ReloadOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { dyDeviceApi, type DeadList, type Overview, type RecordPage, type RecordQuery, type RingKind, type RingOverview } from "./api";
 
@@ -29,14 +29,14 @@ function duration(ms: number) {
 }
 
 function HourlyBars({ data }: { data: RingOverview["hourly"] }) {
-  const max = Math.max(1, ...data.map((h) => h.leased));
+  const max = Math.max(1, ...data.map((h) => h.used));
   return (
     <div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(24, minmax(0, 1fr))", gap: 4, alignItems: "end", height: 120 }}>
         {data.map((h) => (
-          <Tooltip key={h.hour} title={`${h.hour}:00 · 发放 ${h.leased} 次`}>
+          <Tooltip key={h.hour} title={`${h.hour}:00 · 实际使用 ${h.used} 次`}>
             <div style={{ height: "100%", display: "flex", alignItems: "flex-end" }}>
-              <div style={{ width: "100%", height: `${(h.leased / max) * 100}%`, minHeight: h.leased ? 2 : 0, background: "#1677ff", borderRadius: "3px 3px 0 0" }} />
+              <div style={{ width: "100%", height: `${(h.used / max) * 100}%`, minHeight: h.used ? 2 : 0, background: "#1677ff", borderRadius: "3px 3px 0 0" }} />
             </div>
           </Tooltip>
         ))}
@@ -92,6 +92,7 @@ export default function DyDevicePage() {
   const live = ring?.live;
   const nodeNames = live?.node_names?.join("、");
   const day = ring?.day;
+  const legacyRecords = records && records.metric !== "used";
   const dayLabel = isToday ? "今日" : date.format("M月D日");
 
   return (
@@ -135,8 +136,10 @@ export default function DyDevicePage() {
             <Typography.Text type="secondary" ellipsis={{ tooltip: nodeNames }}>{nodeNames || "30 秒内无节点取号"}</Typography.Text>
           </Col>
           <Col xs={12} md={8} xl={4}>
-            <Statistic title={`${dayLabel}发放次数`} value={day?.leased ?? 0} loading={!overview} />
-            <Typography.Text type="secondary">完成 {day?.rounds ?? 0} 圈</Typography.Text>
+            <Statistic title={`${dayLabel}实际使用次数`} value={day?.used ?? "—"} loading={!overview} />
+            <Tooltip title={`业务每取用一次${meta.unit}计一次。当天预取 ${day?.leased ?? 0} 次，启动了 ${day?.rounds ?? 0} 轮分配。`}>
+              <Typography.Text type="secondary">不含预取 <InfoCircleOutlined /></Typography.Text>
+            </Tooltip>
           </Col>
           <Col xs={12} md={8} xl={4}>
             <Statistic title={`${dayLabel}失效上报`} value={day?.reported ?? 0} valueStyle={day?.reported ? { color: "#cf1322" } : undefined} loading={!overview} />
@@ -144,12 +147,14 @@ export default function DyDevicePage() {
           </Col>
         </Row>
         <Typography.Text type="secondary">
-          当前跳过 {live?.dead ?? 0} 条（上报失效或被改为不可用，所有节点立即生效）
+          实际使用次数从升级后开始统计。当前跳过 {live?.dead ?? 0} 条（上报失效或被改为不可用，所有节点立即生效）
           {isToday ? " · 每 15 秒自动刷新" : " · 环状态为实时数据，其余为所选日期"}
         </Typography.Text>
 
-        <Card size="small" title={`${dayLabel}每小时发放次数`}>
-          {ring ? <HourlyBars data={ring.hourly} /> : <Empty />}
+        <Card size="small" title={`${dayLabel}每小时实际使用次数`}>
+          {ring && typeof ring.day.used === "number"
+            ? <HourlyBars data={ring.hourly} />
+            : <Empty description="暂无实际使用统计" />}
         </Card>
 
         <Tabs activeKey={tab} onChange={setTab} items={[
@@ -157,23 +162,25 @@ export default function DyDevicePage() {
             key: "records", label: `${dayLabel}${meta.unit}使用`,
             children: !usageAvailable
               ? <Alert type="info" showIcon message={`单条记录的使用明细只保留最近 ${USAGE_DAYS} 天，请选择更近的日期。`} />
+              : legacyRecords
+                ? <Alert type="info" showIcon message="当前服务尚未提供实际使用明细，请在 blade-dy 升级后刷新。" />
               : <Space direction="vertical" style={{ width: "100%" }}>
                 <Space wrap>
                   <Select style={{ width: 160 }} value={query.sort} onChange={(v) => setQuery((q) => ({ ...q, sort: v, page: 1 }))}
-                    options={[{ value: "uses", label: "按发放次数" }, { value: "reports", label: "按失效上报" }, { value: "id", label: "按 ID" }]} />
+                    options={[{ value: "uses", label: "按使用次数" }, { value: "reports", label: "按失效上报" }, { value: "id", label: "按 ID" }]} />
                   <Input.Search style={{ width: 220 }} placeholder={`搜索${meta.unit} ID`} allowClear value={search} onChange={(e) => setSearch(e.target.value)}
                     onSearch={(v) => setQuery((q) => ({ ...q, q: v.trim(), page: 1 }))} />
                   {records && <Typography.Text type="secondary">
-                    共 {records.total} 条，发放 {records.total_uses} 次，单条 {records.min_uses}–{records.max_uses} 次（平均 {records.avg_uses}），失效上报 {records.reported} 条
+                    共 {records.total} 条，实际使用 {records.total_uses} 次，单条 {records.min_uses}–{records.max_uses} 次（平均 {records.avg_uses}），失效上报 {records.reported} 条
                   </Typography.Text>}
                 </Space>
                 <Table rowKey="id" size="small" dataSource={records?.items ?? []} loading={!records}
-                  locale={{ emptyText: <Empty description="当天没有发放记录" /> }}
+                  locale={{ emptyText: <Empty description="当天没有实际使用记录" /> }}
                   pagination={{ current: query.page, pageSize: query.size, total: records?.total ?? 0, showSizeChanger: true, pageSizeOptions: [20, 50, 100, 200],
                     onChange: (page, size) => setQuery((q) => ({ ...q, page, size })) }}
                   columns={[
                     { title: `${meta.unit} ID`, dataIndex: "id" },
-                    { title: "发放次数", dataIndex: "uses", align: "right" },
+                    { title: "实际使用次数", dataIndex: "uses", align: "right" },
                     { title: "失效上报", dataIndex: "reports", align: "right", render: (n: number) => n ? <Typography.Text type="danger">{n}</Typography.Text> : 0 },
                     { title: "当前", render: (_, r) => r.dead ? <Tooltip title={`${time(r.dead_at)} 起跳过`}><Tag color="red">跳过中</Tag></Tooltip> : <Tag color="green">轮询中</Tag> },
                   ]} />

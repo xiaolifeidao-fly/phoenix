@@ -4,6 +4,8 @@ Phoenix 管理端在「对账」下方提供设备库存、设备使用情况、
 
 视频详情调试共用原有 `POST /integration/dy-debug/video` 权限。选择「Web 优先」时，`mode=web` 转到 `/blade-dy/dy/video/get`。选择「仅 API」时，`mode=api` 转到 `/blade-dy/dy/video/getByApi`，跳过分享页。两者均接受 `{"videoId":"123"}`。省略 `mode` 时仍转到 `/blade-dy/douyin/video`。
 
+「Web 优先」支持选择主动降级。默认「不降级」发送 `degrade=false`，保留 H.265 和失败阈值触发的自动降级。「降级」发送 `degrade=true`，直接调用签名 API。`degrade` 通过 URL 查询参数传递，请求体保持不变。
+
 1. 在管理端数据库执行 [对接管理权限 SQL](sql/add_dy_integration_resources.sql)。脚本沿用现有角色 1，按路由登记资源，可重复执行。其他角色按需授权。注册批次的查询和创建共享同一路径权限，批次归属使用登录用户 ID。
 2. 在 web-api 的 properties 或同名环境变量中设置 `BLADE_DY_INTERNAL_URL`（例如 `http://blade-dy:8081`）和 `BLADE_DY_INTEGRATION_TOKEN`。非空文件配置优先。令牌与 blade-dy 的同名配置保持一致，仅配置在服务端。地址末尾的 `/blade-dy` 前缀会自动补齐。
 3. 重新构建并发布 web-api 和 manager。manager 沿用现有 `SERVER_TARGET` 和 `APP_URL_PREFIX`，无需直接访问 blade-dy。

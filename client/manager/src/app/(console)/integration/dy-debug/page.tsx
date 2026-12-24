@@ -1,17 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import { Alert, Button, Card, Form, Input, Select, Space } from "antd";
+import { Alert, Button, Card, Form, Input, Radio, Select, Space } from "antd";
 import { instance, unwrapApiResponse, type ApiResponse } from "@/utils/axios";
 
 const endpoints = [
-  { path: "user/convert", label: "分享链接转换", body: { businessKey: "" }, hint: "在 businessKey 中填入抖音主页、视频或图文长链，也支持短链。主页链接保持原转换逻辑；视频或图文链接查询详情后，convertValue 返回作者 secuid，同时返回 uid 和 secuid；property 保留原链接类型和视频地址。" },
+  { path: "user/convert", label: "分享链接转换", body: { businessKey: "" }, hint: "在 businessKey 中填入抖音长链、短链或视频 ID。视频直接返回视频 ID 和链接，不查询详情。主页返回 secuid，图文仍查询详情并返回作者 uid 和 secuid。" },
   {
     path: "user/convert_uid", label: "主页 UID 转换", body: { businessKey: "", businessId: "" },
-    hint: "在 businessKey 中填入抖音主页长链或短链，成功后返回 uid 和 secuid。如需查询账号资料，留空 businessKey，并在 businessId 中填入 secuid。视频作者转换请使用“分享链接转换”。",
+    hint: "在 businessKey 中填入抖音主页长链或短链，成功后返回 uid 和 secuid。如需查询账号资料，留空 businessKey，并在 businessId 中填入 secuid。",
   },
   { path: "user/info", label: "用户信息", body: { secuid: "" }, hint: "在 secuid 中填入抖音用户的 secuid。" },
-  { path: "video?mode=web", target: "/dy/video/get", label: "视频详情（Web 优先）", body: { videoId: "" }, hint: "在 videoId 中填入字符串形式的视频 ID 或抖音视频长链。优先访问分享页，遇到 H.265 或达到降级条件时改用签名 API。" },
+  { path: "video?mode=web", target: "/dy/video/get", label: "视频详情（Web 优先）", body: { videoId: "" }, hint: "在 videoId 中填入字符串形式的视频 ID 或抖音视频长链。" },
   { path: "video?mode=api", target: "/dy/video/getByApi", label: "视频详情（仅 API）", body: { videoId: "" }, hint: "在 videoId 中填入字符串形式的视频 ID 或抖音视频长链。仅调用签名 API，不访问分享页。设备和代理 IP 由 blade-dy 提供。" },
   { path: "following/list", label: "关注列表", body: { user_id: "", secuid: "", count: 20 }, hint: "user_id 和 secuid 均为字符串，至少填写一项；建议同时填写同一目标账号的 user_id 和 secuid。secuid 会作为上游 sec_user_id 发送，仅填写 user_id 时不会自动补查 secuid。count 范围为 1–100，可添加 offset、max_time、min_time 翻页。" },
 ];
@@ -24,6 +24,8 @@ function newTraceID() {
 
 export default function DyDebugPage() {
   const [endpoint, setEndpoint] = useState(endpoints[0]);
+  const [degrade, setDegrade] = useState(false);
+  const isWebVideo = endpoint.path === "video?mode=web";
   const [body, setBody] = useState(JSON.stringify(endpoints[0].body, null, 2));
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
@@ -54,6 +56,7 @@ export default function DyDebugPage() {
     setBusy(true);
     try {
       const response = await instance.post<ApiResponse<string>>("/integration/dy-debug/" + endpoint.path, body, {
+        params: isWebVideo ? { degrade } : undefined,
         headers: { "Content-Type": "application/json", "X-Blade-Trace-ID": requestTraceID }, timeout: 80000,
       });
       const returnedTraceID: unknown = response.headers["x-blade-trace-id"];
@@ -77,10 +80,21 @@ export default function DyDebugPage() {
             const next = endpoints.find(item => item.path === path);
             if (!next) return;
             setEndpoint(next);
+            setDegrade(false);
             if (!endpoint.target || !next.target) setBody(JSON.stringify(next.body, null, 2));
             resetResult();
           }} />
         </Form.Item>
+        {isWebVideo && <Form.Item label="主动降级" extra={degrade
+          ? "degrade=true · 跳过分享页，直接调用签名 API。"
+          : "degrade=false · 优先访问分享页。遇到 H.265 或超过失败阈值时仍会自动降级。"}>
+          <Radio.Group aria-label="主动降级" value={degrade} optionType="button" buttonStyle="solid"
+            options={[{ label: "不降级", value: false }, { label: "降级", value: true }]}
+            onChange={e => {
+              setDegrade(e.target.value);
+              resetResult();
+            }} />
+        </Form.Item>}
         <Form.Item label="请求体（JSON）" htmlFor="dy-debug-body" extra={endpoint.hint}>
           <Input.TextArea id="dy-debug-body" rows={6} spellCheck={false} value={body} onChange={e => {
             setBody(e.target.value);
