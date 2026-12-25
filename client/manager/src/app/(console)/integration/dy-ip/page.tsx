@@ -181,8 +181,8 @@ export default function DyIpPage() {
           </Col>
           <Col xs={12} md={6} xl={4}><Statistic title="轮换中 / 可疑" value={pool?.active ?? 0} suffix={`/ ${pool?.suspect ?? 0}`} loading={!overview} /></Col>
           <Col xs={12} md={6} xl={4}>
-            <Statistic title="单 IP 分配次数（池内）" value={pool ? `${pool.use_min}–${pool.use_max}` : "—"} loading={!overview} />
-            <Typography.Text type="secondary">平均 {pool?.use_avg ?? 0}</Typography.Text>
+            <Statistic title="单 IP 本次入池分配次数" value={pool ? `${pool.use_min}–${pool.use_max}` : "—"} loading={!overview} />
+            <Typography.Text type="secondary">轮换中平均 {pool?.use_avg ?? 0} 次</Typography.Text>
           </Col>
           <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}分配次数`} value={day?.acquire ?? 0} loading={!overview} /><Typography.Text type={day?.miss ? "danger" : "secondary"}>取空 {day?.miss ?? 0} 次</Typography.Text></Col>
           <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}拉取 IP`} value={day?.fetched ?? 0} loading={!overview} /><Typography.Text type="secondary">调用 {day?.fetch_calls ?? 0} 次 · 失败 {day?.fetch_err ?? 0}</Typography.Text></Col>
@@ -209,7 +209,11 @@ export default function DyIpPage() {
                   render: (s: string) => s === "active" ? <Tag color="green">轮换中</Tag> : <Tag color="orange">可疑</Tag> },
                 { title: "实例", dataIndex: "inst" },
                 { title: "地区", dataIndex: "area", render: (a: string) => a || "—" },
-                { title: "累计分配", dataIndex: "uses", align: "right", sorter: (a, b) => a.uses - b.uses },
+                {
+                  title: <Tooltip title="每次成功分配计 1 次。续期和复检恢复时保留，过期或剔除后重新入池从 0 开始。">本次入池分配次数</Tooltip>,
+                  showSorterTooltip: { target: "sorter-icon" },
+                  dataIndex: "uses", align: "right", sorter: (a, b) => a.uses - b.uses,
+                },
                 { title: "连续失败", dataIndex: "fails", align: "right", render: (n: number) => n ? <Typography.Text type="danger">{n}</Typography.Text> : 0 },
                 { title: "入池时间", dataIndex: "fetched_at", render: time },
                 { title: "剩余存活", dataIndex: "remaining", align: "right", defaultSortOrder: "ascend", sorter: (a, b) => a.remaining - b.remaining,

@@ -53,6 +53,7 @@ const fallbackBridgeTypes = [
   "HS_FOLLOW_LIST",
   "GET_ITEM_LIST_FROM_WEB",
   "GET_ITEM_FROM_WEB",
+  "INIT_PROPERTIES",
   "CONVERT_UID",
   "CONVERT",
   "CONVERT_UID_BY_URL",
@@ -158,7 +159,7 @@ export function ProductGroupManagementPanel() {
   const bridgeTypeOptions = useMemo(
     () => Array.from(new Set([...orderedBridgeTypes, normalizeBridgeType(editingConfig?.bridgeType ?? "")]))
       .filter((value) => value !== "")
-      .map((value) => ({ label: value, value })),
+      .map((value) => ({ label: value === "INIT_PROPERTIES" ? "初始化属性 (INIT_PROPERTIES)" : value, value })),
     [orderedBridgeTypes, editingConfig],
   );
 

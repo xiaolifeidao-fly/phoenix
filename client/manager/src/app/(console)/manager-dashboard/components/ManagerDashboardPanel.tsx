@@ -270,6 +270,7 @@ const ONLINE_USER_MONITOR_REFRESH_INTERVAL_MS = 2_000;
 // 配置抽屉仍可展示和选择全部类型；接口返回的新值会在下方一并合并。
 const BARRY_BRIDGE_TYPE_FALLBACK = [
   "GET_ITEM_FROM_WEB",
+  "INIT_PROPERTIES",
   "GET_ITEM_LIST_FROM_WEB",
   "GET_ITEM",
   "GET_USER_ITEM",
@@ -3947,7 +3948,8 @@ function bridgeStatisticScopeKey(scope?: Partial<BridgeStatisticScope>) {
 }
 
 function formatBridgeType(bridgeType: string | undefined) {
-  return bridgeType?.trim() || "-";
+  const value = bridgeType?.trim();
+  return value === "INIT_PROPERTIES" ? "初始化属性 (INIT_PROPERTIES)" : value || "-";
 }
 
 function formatBridgeStatisticScope(scope: BridgeStatisticScope, shopGroupLabelMap: Map<number, string>) {
