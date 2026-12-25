@@ -302,17 +302,48 @@ func (s *OrderService) DeleteOrderBkRecord(id uint) error {
 	return err
 }
 
+// 只在订单查询时读取扩展字段，避免把它们迁移或写入订单主表。
+type orderListRow struct {
+	orderRepository.OrderRecord
+	IsAds     *bool `gorm:"column:is_ads"`
+	VideoType *int  `gorm:"column:video_type"`
+}
+
+func (row *orderListRow) toDTO() *orderDTO.OrderRecordDTO {
+	item := db.ToDTO[orderDTO.OrderRecordDTO](&row.OrderRecord)
+	item.IsAds = row.IsAds
+	item.VideoType = row.VideoType
+	return item
+}
+
+const orderVideoColumns = "order_record.*, video.is_ads, video.video_type"
+
+func withVideoMetadata(q *gorm.DB, filter orderDTO.OrderRecordQueryDTO) *gorm.DB {
+	q = q.Joins("LEFT JOIN order_record_ext_param AS video ON video.order_record_id = order_record.id AND video.active = 1")
+	if filter.AdsUnknown {
+		q = q.Where("video.is_ads IS NULL")
+	} else if filter.IsAds != nil {
+		q = q.Where("video.is_ads = ?", *filter.IsAds)
+	}
+	if filter.VideoTypeMissing {
+		q = q.Where("video.video_type IS NULL")
+	} else if filter.VideoType != nil {
+		q = q.Where("video.video_type = ?", *filter.VideoType)
+	}
+	return q
+}
+
 func (s *OrderService) ListOrderRecords(query orderDTO.OrderRecordQueryDTO) (*baseDTO.PageDTO[orderDTO.OrderRecordDTO], error) {
 	if s.orderRecordRepository.Db == nil {
 		return nil, fmt.Errorf("database is not initialized")
 	}
 	pageIndex, pageSize := normalizeOrderPage(query.Page, query.PageIndex, query.PageSize)
-	dbQuery := s.orderRecordRepository.Db.Model(&orderRepository.OrderRecord{}).Where("active = ?", 1)
+	dbQuery := s.orderRecordRepository.Db.Model(&orderRepository.OrderRecord{}).Where("order_record.active = ?", 1)
 	if query.AbnormalOnly {
 		dbQuery = dbQuery.Where("exception_flag = ?", 1)
 	}
 	if query.OrderID > 0 {
-		dbQuery = dbQuery.Where("id = ?", query.OrderID)
+		dbQuery = dbQuery.Where("order_record.id = ?", query.OrderID)
 	}
 	if query.TenantID > 0 {
 		dbQuery = dbQuery.Where("tenant_id = ?", query.TenantID)
@@ -355,10 +386,10 @@ func (s *OrderService) ListOrderRecords(query orderDTO.OrderRecordQueryDTO) (*ba
 		dbQuery = dbQuery.Where("channel = ?", value)
 	}
 	if value := strings.TrimSpace(query.StartTime); value != "" {
-		dbQuery = dbQuery.Where("created_time >= ?", value)
+		dbQuery = dbQuery.Where("order_record.created_time >= ?", value)
 	}
 	if value := strings.TrimSpace(query.EndTime); value != "" {
-		dbQuery = dbQuery.Where("created_time <= ?", value)
+		dbQuery = dbQuery.Where("order_record.created_time <= ?", value)
 	}
 	if query.SubmitRateMin != nil {
 		dbQuery = dbQuery.Where(submitRateExpr+" >= ?", *query.SubmitRateMin)
@@ -378,15 +409,26 @@ func (s *OrderService) ListOrderRecords(query orderDTO.OrderRecordQueryDTO) (*ba
 	if query.AssignFinishTimesMax != nil {
 		dbQuery = dbQuery.Where("assign_finish_times <= ?", *query.AssignFinishTimesMax)
 	}
+	// 无视频筛选时，计数不必关联扩展表。筛选在分页前完成。
+	countQuery := dbQuery.Session(&gorm.Session{})
+	if query.IsAds != nil || query.VideoType != nil || query.AdsUnknown || query.VideoTypeMissing {
+		countQuery = withVideoMetadata(countQuery, query)
+	}
 	var total int64
-	if err := dbQuery.Count(&total).Error; err != nil {
+	if err := countQuery.Count(&total).Error; err != nil {
 		return nil, err
 	}
-	var entities []*orderRepository.OrderRecord
-	if err := dbQuery.Order("id DESC").Offset((pageIndex - 1) * pageSize).Limit(pageSize).Find(&entities).Error; err != nil {
+	var rows []orderListRow
+	if err := withVideoMetadata(dbQuery, query).
+		Select(orderVideoColumns).
+		Order("order_record.id DESC").Offset((pageIndex - 1) * pageSize).Limit(pageSize).Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	return baseDTO.BuildPage(int(total), db.ToDTOs[orderDTO.OrderRecordDTO](entities)), nil
+	items := make([]*orderDTO.OrderRecordDTO, 0, len(rows))
+	for i := range rows {
+		items = append(items, rows[i].toDTO())
+	}
+	return baseDTO.BuildPage(int(total), items), nil
 }
 
 // 提交率 / 上量率的 SQL 表达式，分母为 0 时与前端展示保持一致按 0% 处理。
@@ -397,14 +439,14 @@ const (
 )
 
 func (s *OrderService) GetOrderRecordByID(id uint) (*orderDTO.OrderRecordDTO, error) {
-	entity, err := s.orderRecordRepository.FindById(id)
-	if err != nil {
+	var row orderListRow
+	query := s.orderRecordRepository.Db.Model(&orderRepository.OrderRecord{}).
+		Where("order_record.id = ? AND order_record.active = 1", id)
+	if err := withVideoMetadata(query, orderDTO.OrderRecordQueryDTO{}).
+		Select(orderVideoColumns).Take(&row).Error; err != nil {
 		return nil, err
 	}
-	if entity.Active == 0 {
-		return nil, gorm.ErrRecordNotFound
-	}
-	return db.ToDTO[orderDTO.OrderRecordDTO](entity), nil
+	return row.toDTO(), nil
 }
 
 func (s *OrderService) ListOrderRecordsByStatus(status string, limit int) ([]*orderDTO.OrderRecordDTO, error) {

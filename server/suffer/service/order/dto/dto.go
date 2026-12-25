@@ -83,6 +83,8 @@ type OrderRecordDTO struct {
 	BusinessKey           string `json:"businessKey"`
 	AssignFinishTimes     int    `json:"assignFinishTimes"`
 	IsAbnormal            bool   `json:"isAbnormal"`
+	IsAds                 *bool  `json:"isAds"`
+	VideoType             *int   `json:"videoType"`
 	ExceptionReason       string `json:"exceptionReason"`
 }
 
@@ -130,16 +132,20 @@ type OrderRecordQueryDTO struct {
 	UserID          uint64 `form:"userId"`
 	OrderStatus     string `form:"orderStatus"`
 	// 多选状态，逗号分隔；为空时回退到 OrderStatus
-	OrderStatuses   string `form:"orderStatuses"`
-	OrderHash       string `form:"orderHash"`
-	BusinessID      string `form:"businessId"`
-	BusinessKey     string `form:"businessKey"`
-	ExternalOrderID string `form:"externalOrderId"`
-	UserName        string `form:"userName"`
-	Channel         string `form:"channel"`
-	StartTime       string `form:"startTime"`
-	EndTime         string `form:"endTime"`
-	AbnormalOnly    bool   `form:"abnormalOnly"`
+	OrderStatuses    string `form:"orderStatuses"`
+	OrderHash        string `form:"orderHash"`
+	BusinessID       string `form:"businessId"`
+	BusinessKey      string `form:"businessKey"`
+	ExternalOrderID  string `form:"externalOrderId"`
+	UserName         string `form:"userName"`
+	Channel          string `form:"channel"`
+	StartTime        string `form:"startTime"`
+	EndTime          string `form:"endTime"`
+	AbnormalOnly     bool   `form:"abnormalOnly"`
+	IsAds            *bool  `form:"isAds"`
+	VideoType        *int   `form:"videoType"`
+	AdsUnknown       bool   `form:"adsUnknown"`
+	VideoTypeMissing bool   `form:"videoTypeMissing"`
 	// 只看下单链接（business_id）为空的订单
 	EmptyBusinessIDOnly bool `form:"emptyBusinessIdOnly"`
 	// 提交率（%）区间：order_submit_num / order_assign_num

@@ -22,6 +22,7 @@ import {
   type OrderListQuery,
   type OrderRecord,
 } from "../api/order.api";
+import { buildVideoQuery, VideoFilterFields, videoMetadataColumn, type VideoFilters } from "./OrderVideoMetadata";
 import { fetchProductCategories, type ShopCategoryRecord } from "../../product/api/product.api";
 
 const { RangePicker } = DatePicker;
@@ -46,7 +47,7 @@ const STATUS_COLORS: Record<string, string> = {
   REFUND: "error",
 };
 
-interface Filters {
+interface Filters extends VideoFilters {
   orderId: string;
   shopCategoryId?: number;
   userName: string;
@@ -114,6 +115,7 @@ export function OrderListPanel() {
   const buildOrderQuery = (nextPageIndex: number, nextFilters: Filters): OrderListQuery => ({
     pageIndex: nextPageIndex,
     pageSize: 20,
+    ...buildVideoQuery(nextFilters),
     orderId: toPositiveInteger(nextFilters.orderId),
     shopCategoryId: nextFilters.shopCategoryId,
     userName: nextFilters.userName.trim() || undefined,
@@ -210,6 +212,7 @@ export function OrderListPanel() {
               </Tag>
             ),
           },
+          videoMetadataColumn,
           {
             title: "订单数量",
             key: "quantity",
@@ -478,6 +481,10 @@ export function OrderListPanel() {
 
             {advancedOpen && (
               <div className="order-query-fields order-query-fields--advanced">
+                <VideoFilterFields
+                  value={filters}
+                  onChange={(patch) => setFilters((current) => ({ ...current, ...patch }))}
+                />
                 <Input className="manager-filter-input" placeholder="业务 ID" value={filters.businessId} onChange={(event) => setFilters((current) => ({ ...current, businessId: event.target.value }))} onPressEnter={handleSearch} />
                 <Input className="manager-filter-input" placeholder="订单哈希" value={filters.orderHash} onChange={(event) => setFilters((current) => ({ ...current, orderHash: event.target.value }))} onPressEnter={handleSearch} />
                 <Input className="manager-filter-input" placeholder="视频 ID" value={filters.businessKey} onChange={(event) => setFilters((current) => ({ ...current, businessKey: event.target.value }))} onPressEnter={handleSearch} />
@@ -507,7 +514,7 @@ export function OrderListPanel() {
               columns={columns}
               dataSource={orders}
               tableLayout="fixed"
-              scroll={{ x: 1984 }}
+              scroll={{ x: 2124 }}
               locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前筛选条件下暂无订单" /> }}
               pagination={{
                 current: pageIndex,

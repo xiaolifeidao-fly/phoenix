@@ -3,6 +3,10 @@
 import { getPage, instance, unwrapApiResponse, type ApiResponse } from "@/utils/axios";
 
 export class OrderRecord {
+  isAds: boolean | null = null;
+
+  videoType: number | null = null;
+
   id = 0;
 
   tenantId = 0;
@@ -75,6 +79,10 @@ export class OrderAmountDetail {
 }
 
 export interface OrderListQuery extends Record<string, string | number | boolean | undefined> {
+  isAds?: boolean;
+  videoType?: number;
+  adsUnknown?: boolean;
+  videoTypeMissing?: boolean;
   pageIndex?: number;
   pageSize?: number;
   orderId?: number;
