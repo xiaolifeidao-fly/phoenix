@@ -24,6 +24,15 @@ function groupTag(group: ProxyGroup) {
   return <Tooltip title={groupUsage[group]}><Tag color={group === "DY喜欢列表" ? "purple" : group === "DY当前值" ? "blue" : "default"}>{group}</Tag></Tooltip>;
 }
 
+const failureNames: Record<string, string> = {
+  gateway_network: "网关连接失败", gateway_request: "网关请求构造失败", gateway_response: "网关响应异常",
+  gateway_http: "网关 HTTP 错误", relay_error: "中继失败", relay_timeout: "中继超时",
+  upstream_timeout: "上游超时", upstream_error: "上游请求失败", upstream_body_error: "上游响应读取失败",
+  response_too_large: "响应过大", proxy_auth: "代理认证失败（407）", transport: "其他传输错误",
+  refused: "连接被拒绝", reset: "连接被重置", closed: "连接提前关闭", dns: "DNS 解析失败",
+  tls: "TLS 握手或证书异常", other: "其他失败",
+};
+
 const RETENTION_DAYS = 3;
 const statsCalendar = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
 const errorText = (e: unknown) => (e instanceof Error ? e.message : "请求失败");
@@ -121,7 +130,7 @@ function InstanceModal({ editing, initialGroup, availableGroups, defaultEndpoint
           <Input placeholder={defaultEndpoint ? "留空使用部署配置的默认地址" : "http://…/ShortProxy/GetIP/"} spellCheck={false} />
         </Form.Item>
         <Row gutter={12}>
-          <Col span={8}><Form.Item name="interval_sec" label="拉取间隔（秒）"><InputNumber min={1} max={3600} style={{ width: "100%" }} /></Form.Item></Col>
+          <Col span={8}><Form.Item name="interval_sec" label="拉取间隔（秒）" tooltip="本实例从上次请求结束起独立计时。共用 API 时请留意供应商限流。"><InputNumber min={1} max={3600} style={{ width: "100%" }} /></Form.Item></Col>
           <Col span={8}><Form.Item name="count" label="每次数量"><InputNumber min={1} max={1000} style={{ width: "100%" }} /></Form.Item></Col>
           <Col span={8}>
             <Form.Item name="timespan" label="存活档位">
@@ -197,6 +206,10 @@ export default function DyIpPage() {
   const availableGroups = availableOptions.map(({ value }) => value);
   const pool = overview?.pool;
   const day = overview?.day;
+  const checksEnabled = day?.probe_fail !== undefined;
+  const pendingLabel = checksEnabled ? "待复检" : "可疑";
+  const failures = Object.entries(day?.failures ?? {}).sort((a, b) => b[1] - a[1]);
+  const unclassified = (day?.report_fail ?? 0) - failures.reduce((sum, [, count]) => sum + count, 0);
   const dayInst = useMemo(() => new Map((overview?.instances ?? []).map((s) => [s.name, s])), [overview]);
   const dayLabel = isToday ? "今日" : date.format("M月D日");
 
@@ -215,7 +228,7 @@ export default function DyIpPage() {
             loading={switching} onChange={setGrouping} />
           <Typography.Text type="secondary">
             {!switchReady ? "正在确认分组状态" : grouping
-              ? "按业务分组取 IP，组内取空时不跨组。"
+              ? "按业务分组，组内轮流分配可用 IP，缺货时不跨组。"
               : "所有业务使用 DEFAULT。各实例仍按配置拉取 IP，开启前请确认各组库存。"}
           </Typography.Text>
           {switchReady && !grouping && availableGroups.map((g) => {
@@ -242,19 +255,32 @@ export default function DyIpPage() {
           <Col xs={12} md={6} xl={4}>
             <Statistic title="池内有效 IP" value={pool?.valid ?? 0} loading={!overview} />
           </Col>
-          <Col xs={12} md={6} xl={4}><Statistic title="轮换中 / 可疑" value={pool?.active ?? 0} suffix={`/ ${pool?.suspect ?? 0}`} loading={!overview} /></Col>
+          <Col xs={12} md={6} xl={4}><Statistic title={checksEnabled ? "轮换中 / 其中待复检" : "轮换中 / 可疑"} value={pool?.active ?? 0} suffix={`/ ${pool?.suspect ?? 0}`} loading={!overview} /></Col>
           <Col xs={12} md={6} xl={4}>
             <Statistic title="单 IP 本次入池分配次数" value={pool ? `${pool.use_min}–${pool.use_max}` : "—"} loading={!overview} />
             <Typography.Text type="secondary">轮换中平均 {pool?.use_avg ?? 0} 次</Typography.Text>
           </Col>
-          <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}分配次数`} value={day?.acquire ?? 0} loading={!overview} /><Typography.Text type={day?.miss ? "danger" : "secondary"}><Tooltip title="每次尝试取 IP 未命中计 1 次，等待期间可能重试多次。">取空 {day?.miss ?? 0} 次</Tooltip></Typography.Text></Col>
+          <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}分配次数`} value={day?.acquire ?? 0} loading={!overview} /><Typography.Text type={day?.miss ? "danger" : "secondary"}><Tooltip title="每次遍历本组未找到可用 IP 计 1 次。默认每 200 毫秒重试，最终成功也会保留之前的取空记录。">尝试取空 {(day?.miss ?? 0).toLocaleString()} 次</Tooltip></Typography.Text></Col>
           <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}拉取 IP`} value={day?.fetched ?? 0} loading={!overview} /><Typography.Text type="secondary">调用 {day?.fetch_calls ?? 0} 次 · 失败 {day?.fetch_err ?? 0}</Typography.Text></Col>
           <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}入池次数`} value={day?.admitted ?? 0} loading={!overview} /><Typography.Text type="secondary">过期 {day?.expired ?? 0} · 剔除 {day?.evicted ?? 0}</Typography.Text></Col>
         </Row>
         {pool && day && <Typography.Text type="secondary">
-          生产节点：{pool.leader || "暂无活跃生产节点"} · 启用实例 {pool.instances} 个 · 上报失败 {day.report_fail} 次 · 转可疑 {day.suspect} 次
+          生产节点：{pool.leader || "暂无活跃生产节点"} · 启用实例 {pool.instances} 个 · 请求失败上报 {day.report_fail.toLocaleString()} 次
+          {checksEnabled ? ` · 复检通过 ${day.reinstated.toLocaleString()} 次 · 复检失败 ${day.probe_fail?.toLocaleString()} 次` : ` · 转可疑 ${day.suspect} 次`}
           {isToday ? " · 每 15 秒自动刷新" : " · 代理池和实例配置为实时数据，统计按所选日期及当时分组计算"}
         </Typography.Text>}
+
+        {checksEnabled && !!day?.report_fail && (
+          <Space size={[8, 6]} wrap>
+            <Tooltip title="统计经网关发起请求时的失败和代理认证错误。供应商拉取失败、自动复检失败单独统计。">
+              <Typography.Text type="secondary">请求失败原因</Typography.Text>
+            </Tooltip>
+            {failures.map(([code, count]) => (
+              <Tag key={code}>{failureNames[code] ?? "其他失败"} {count.toLocaleString()}</Tag>
+            ))}
+            {unclassified > 0 && <Tag>未分类 {unclassified.toLocaleString()}</Tag>}
+          </Space>
+        )}
 
         {!group && totals?.groups && (
           <Table size="small" rowKey="value" dataSource={availableOptions} pagination={false}
@@ -262,9 +288,9 @@ export default function DyIpPage() {
               { title: "分组", fixed: "left", dataIndex: "value", render: groupTag },
               { title: "启用实例", align: "right", render: (_, row) => totals.groups[row.value].pool.instances },
               { title: "有效 IP", align: "right", render: (_, row) => totals.groups[row.value].pool.valid },
-              { title: "可疑 IP", align: "right", render: (_, row) => totals.groups[row.value].pool.suspect },
+              { title: pendingLabel + " IP", align: "right", render: (_, row) => totals.groups[row.value].pool.suspect },
               { title: dayLabel + "分配", align: "right", render: (_, row) => totals.groups[row.value].day.acquire },
-              { title: dayLabel + "取空", align: "right", render: (_, row) => totals.groups[row.value].day.miss },
+              { title: dayLabel + "尝试取空", align: "right", render: (_, row) => totals.groups[row.value].day.miss },
               { title: dayLabel + "拉取", align: "right", render: (_, row) => totals.groups[row.value].day.fetched },
               { title: dayLabel + "入池", align: "right", render: (_, row) => totals.groups[row.value].day.admitted },
             ]} />
@@ -282,8 +308,8 @@ export default function DyIpPage() {
               columns={[
                 { title: "IP", dataIndex: "addr", fixed: "left" },
                 { title: "分组", dataIndex: "group", render: groupTag },
-                { title: "状态", dataIndex: "state", filters: [{ text: "轮换中", value: "active" }, { text: "可疑", value: "suspect" }], onFilter: (v, r) => r.state === v,
-                  render: (s: string) => s === "active" ? <Tag color="green">轮换中</Tag> : <Tag color="orange">可疑</Tag> },
+                { title: "状态", dataIndex: "state", filters: [{ text: "轮换中", value: "active" }, { text: pendingLabel, value: "suspect" }], onFilter: (v, r) => r.state === v,
+                  render: (s: string) => s === "active" ? <Tag color="green">轮换中</Tag> : <Tag color="orange">{checksEnabled ? "待复检 · 仍轮换" : "可疑"}</Tag> },
                 { title: "实例", dataIndex: "inst" },
                 { title: "地区", dataIndex: "area", render: (a: string) => a || "—" },
                 {
@@ -311,15 +337,16 @@ export default function DyIpPage() {
                   { title: "分组", dataIndex: "group", width: 115, render: groupTag },
                   { title: "状态", width: 150, render: (_, r) => r.disabled ? <Tag>已停用</Tag> : r.paused
                     ? <Tooltip title={`约 ${r.paused_sec} 秒后自动恢复`}><Tag color="red">暂停：{reason(r.paused)}</Tag></Tooltip> : <Tag color="green">运行</Tag> },
-                  { title: "api / akey", width: 200, render: (_, r) => <span style={{ whiteSpace: "nowrap" }}>{r.api} · {r.akey_masked}</span> },
-                  { title: "节奏", width: 140, render: (_, r) => <span style={{ whiteSpace: "nowrap" }}>每 {r.interval_sec}s 取 {r.count} 个</span> },
+                  { title: "api / akey", width: 215, render: (_, r) => <span style={{ overflowWrap: "anywhere" }}>{r.api} · {r.akey_masked}</span> },
+                  { title: "拉取设置", width: 155, render: (_, r) => <Tooltip title="每个实例独立计时，从本次请求结束起等待指定间隔。">间隔 {r.interval_sec}s · 每次 {r.count} 个</Tooltip> },
                   { title: "档位", dataIndex: "timespan", width: 60 },
                   { title: "地区", dataIndex: "area", render: (v: string) => v || "不限" },
                   { title: `${dayLabel}调用 / 拉取 / 失败`, render: (_, r) => {
                     if (!overview || overviewError) return "—";
                     const s = dayInst.get(r.name);
-                    return s ? <span>{s.calls} / {s.fetched} / {s.errors ? <Typography.Text type="danger">{s.errors}</Typography.Text> : 0}
-                      {s.last_error && <Typography.Text type="secondary">（最近：{reason(s.last_error)}）</Typography.Text>}</span> : "0 / 0 / 0";
+                    return s ? <div>{s.calls} / {s.fetched} / {s.errors ? <Typography.Text type="danger">{s.errors}</Typography.Text> : 0}
+                      {!!s.rate_limited && <div><Tooltip title="仅统计升级后收到的站大爷 12002 响应，已计入失败次数。"><Typography.Text type="danger">其中限流 {s.rate_limited} 次</Typography.Text></Tooltip></div>}
+                      {s.last_error && <div><Typography.Text type="secondary">最近失败：{reason(s.last_error)}</Typography.Text></div>}</div> : "0 / 0 / 0";
                   } },
                   { title: "备注", dataIndex: "remark", render: (v: string) => v || "—" },
                   { title: "操作", fixed: "right", width: 230, render: (_, r) => <Space size={6}>
