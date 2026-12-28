@@ -206,6 +206,11 @@ export default function DyIpPage() {
   const availableGroups = availableOptions.map(({ value }) => value);
   const pool = overview?.pool;
   const day = overview?.day;
+  const businessRequests = day?.business_requests;
+  const businessSuccess = day?.business_success;
+  const businessRate = businessRequests && businessSuccess != null
+    ? ((businessSuccess / businessRequests) * 100).toFixed(2) + "%"
+    : "—";
   const checksEnabled = day?.probe_fail !== undefined;
   const pendingLabel = checksEnabled ? "待复检" : "可疑";
   const failures = Object.entries(day?.failures ?? {}).sort((a, b) => b[1] - a[1]);
@@ -269,6 +274,16 @@ export default function DyIpPage() {
           </Col>
           <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}入池次数`} value={day?.admitted ?? 0} loading={!overview} /><Typography.Text type="secondary">过期 {day?.expired ?? 0} · 剔除 {day?.evicted ?? 0}</Typography.Text></Col>
         </Row>
+        {isToday && overview?.today && overview.date === today.format("YYYY-MM-DD") && (
+          <Tooltip title="按实际使用的代理分组统计今日已完成的业务请求。查询返回 SUCCESS、短链转换成功或注册入库算成功。成功率为成功次数除以实际请求次数，包含请求超时，不含取空、拉取和复检。仅统计升级后的请求。">
+            <Space size={24} wrap style={{ fontVariantNumeric: "tabular-nums" }}>
+              <span>今日业务请求成功 <Typography.Text strong type="success">
+                {businessSuccess == null ? "—" : `${businessSuccess.toLocaleString()} 次`}
+              </Typography.Text></span>
+              <span>业务成功率 <Typography.Text strong>{businessRate}</Typography.Text></span>
+            </Space>
+          </Tooltip>
+        )}
         {pool && day && <Typography.Text type="secondary">
           生产节点：{pool.leader || "暂无活跃生产节点"} · 启用实例 {pool.instances} 个{" · "}
           <Tooltip title="按代理连通上报计数，收到非 407 响应且无传输错误即计 1 次，不代表上游业务成功。仅统计升级后的请求，不含供应商拉取和自动复检。">
