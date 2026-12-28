@@ -29,7 +29,7 @@ func relayTestGateway(t *testing.T, c Config, logs io.Writer) (*httptest.Server,
 	}
 	s := httptest.NewServer(h)
 	t.Cleanup(func() { s.Close(); transport.CloseIdleConnections() })
-	return s, transport
+	return s, transport.Transport
 }
 
 // Every outbound connection from A must go to B, even when a proxy is supplied.

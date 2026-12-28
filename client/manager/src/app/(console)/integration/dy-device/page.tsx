@@ -37,6 +37,33 @@ function duration(ms: number) {
   return `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`;
 }
 
+function DailyResults({ day, label }: { day: RingOverview["day"]; label: string }) {
+  if (!day.results) return <Alert type="info" showIcon message="当前服务尚未提供调用结果汇总，请升级 blade-dy。" />;
+  const { SUCCESS = 0, ERROR = 0, NOT_GET_DATA = 0, ...other } = day.results;
+  const otherCount = Object.values(other).reduce((sum, n) => sum + n, 0);
+  const total = SUCCESS + ERROR + NOT_GET_DATA + otherCount;
+  const otherNames: Record<string, string> = { SECRET: "隐私限制", DELETE: "已删除", UN_AUTHORIZE: "未授权", H265_VIDEO: "H.265 视频" };
+  const otherHint = Object.entries(other).map(([status, n]) => `${otherNames[status] ?? status} ${n.toLocaleString()} 次`).join(" · ");
+  const stats = [
+    { title: `${label}调用结果总数`, count: total, hint: "按北京时间取用日统计，每次取用最多计一个结果。仅统计升级后完整读取的 HTTP 200 响应。" },
+    { title: "调用成功", count: SUCCESS, hint: "SUCCESS，包含成功取到数值 0 的调用。", color: "#389e0d" },
+    { title: "调用失败", count: ERROR, hint: "ERROR，包含业务错误或响应解析失败。", color: "#cf1322" },
+    { title: "无法获取数据", count: NOT_GET_DATA, hint: "NOT_GET_DATA，上游没有返回可用的状态码。", color: "#d46b08" },
+    { title: "其他状态", count: otherCount, hint: otherHint || "包括隐私限制、已删除、未授权和 H.265 视频。" },
+    { title: "未记录结果", count: Math.max(0, day.used - total), hint: "实际使用中尚无结果记录的次数，包括处理中、超时、非 200 响应和升级前的取用。" },
+  ];
+  return (
+    <Row gutter={[16, 16]}>
+      {stats.map(({ title, count, hint, color }) => (
+        <Col key={title} xs={12} md={8} xl={4}>
+          <Statistic title={<Tooltip title={hint}>{title} <InfoCircleOutlined /></Tooltip>}
+            value={count} valueStyle={count && color ? { color } : undefined} />
+        </Col>
+      ))}
+    </Row>
+  );
+}
+
 function HourlyBars({ data }: { data: RingOverview["hourly"] }) {
   const max = Math.max(1, ...data.map((h) => h.used));
   return (
@@ -67,6 +94,7 @@ export default function DyDevicePage() {
   const usageAvailable = !date.isBefore(today.subtract(USAGE_DAYS - 1, "day"), "day");
   const [kind, setKind] = useState<RingKind>("session");
   const [overview, setOverview] = useState<Overview | null>(null);
+  const overviewRequest = useRef(0);
   const [records, setRecords] = useState<RecordPage | null>(null);
   const tabRequest = useRef(0);
   const [dead, setDead] = useState<DeadList | null>(null);
@@ -77,8 +105,16 @@ export default function DyDevicePage() {
   const [error, setError] = useState("");
 
   const loadOverview = useCallback(async () => {
+    const request = ++overviewRequest.current;
     setLoading(true); setError("");
-    try { setOverview(await dyDeviceApi.overview(dateText)); } catch (e) { setError(errorText(e)); } finally { setLoading(false); }
+    try {
+      const data = await dyDeviceApi.overview(dateText);
+      if (request === overviewRequest.current) setOverview(data);
+    } catch (e) {
+      if (request === overviewRequest.current) setError(errorText(e));
+    } finally {
+      if (request === overviewRequest.current) setLoading(false);
+    }
   }, [dateText]);
   const loadTab = useCallback(async () => {
     const request = ++tabRequest.current;
@@ -105,7 +141,7 @@ export default function DyDevicePage() {
   const ring = overview?.rings.find((r) => r.kind === kind);
   const live = ring?.live;
   const nodeNames = live?.node_names?.join("、");
-  const day = ring?.day;
+  const day = overview?.date === date.format("YYYY-MM-DD") ? ring?.day : undefined;
   const legacyRecords = records && records.metric !== "used";
   const showFailures = kind === "webdev" && typeof records?.total_not_get_data === "number" && typeof records.total_errors === "number";
   const dayLabel = isToday ? "今日" : date.format("M月D日");
@@ -165,13 +201,14 @@ export default function DyDevicePage() {
             <Typography.Text type="secondary">跳过：失效 {day?.skipped_dead ?? 0} · 将到期 {day?.skipped_exp ?? 0} · 回表不可用 {day?.load_dead ?? 0}</Typography.Text>
           </Col>
         </Row>
+        {day && <DailyResults day={day} label={dayLabel} />}
         <Typography.Text type="secondary">
           实际使用次数从升级后开始统计。当前跳过 {live?.dead ?? 0} 条（上报失效或被改为不可用，所有节点立即生效）
           {isToday ? " · 每 15 秒自动刷新" : " · 环状态为实时数据，其余为所选日期"}
         </Typography.Text>
 
         <Card size="small" title={`${dayLabel}每小时实际使用次数`}>
-          {ring && typeof ring.day.used === "number"
+          {ring && typeof day?.used === "number"
             ? <HourlyBars data={ring.hourly} />
             : <Empty description="暂无实际使用统计" />}
         </Card>

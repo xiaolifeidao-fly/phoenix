@@ -55,6 +55,7 @@ type ForwardRequest struct {
 }
 
 type ForwardProxy struct {
+	ExpireAt int64   `json:"expire_at,omitempty"` // absolute Unix seconds, zero means request-scoped
 	IP       string  `json:"ip,omitempty"`
 	Host     string  `json:"host,omitempty"`
 	Scheme   string  `json:"scheme,omitempty"`
@@ -114,7 +115,10 @@ type ForwardResponse struct {
 
 var httpToken = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 
-func newGateway(c Config, logger *slog.Logger) (http.Handler, *http.Transport, error) {
+func newGateway(c Config, logger *slog.Logger) (http.Handler, *gatewayTransport, error) {
+	if c.ProxyPoolMaxEntries < 0 || c.ProxyPoolMaxEntries > 100000 {
+		return nil, nil, fmt.Errorf("proxy_pool_max_entries must be within 0..100000")
+	}
 	if c.ConnectTimeoutSeconds <= 0 || c.ConnectTimeoutSeconds > 3600 || c.RequestTimeoutSeconds <= 0 || c.RequestTimeoutSeconds > 3600 || c.MaxRequestBytes <= 0 || c.MaxRequestBytes > 1<<30 || c.MaxResponseBytes <= 0 || c.MaxResponseBytes > 1<<30 {
 		return nil, nil, fmt.Errorf("timeouts must be within 1..3600 seconds; byte limits within 1..1073741824")
 	}
@@ -130,6 +134,7 @@ func newGateway(c Config, logger *slog.Logger) (http.Handler, *http.Transport, e
 	}
 	// Do not follow redirects or inherit machine HTTP_PROXY settings.
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	proxies := newProxyPool(transport, c.ProxyPoolMaxEntries)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" {
 			if r.Method != "GET" && r.Method != "HEAD" {
@@ -198,9 +203,19 @@ func newGateway(c Config, logger *slog.Logger) (http.Handler, *http.Transport, e
 			fail(400, "invalid_request", err.Error())
 			return
 		}
+		var proxyURL *url.URL
 		if input.Proxy != nil {
-			if _, err := input.Proxy.proxyURL(); err != nil {
+			proxyURL, err = input.Proxy.proxyURL()
+			if err != nil {
 				fail(400, "invalid_request", err.Error())
+				return
+			}
+			if input.Proxy.ExpireAt < 0 || input.Proxy.ExpireAt > 253402300799 {
+				fail(400, "invalid_request", "proxy.expire_at must be Unix seconds")
+				return
+			}
+			if input.Proxy.ExpireAt != 0 && input.Proxy.ExpireAt <= time.Now().Unix() {
+				fail(400, "proxy_expired", "proxy lease expired")
 				return
 			}
 		}
@@ -242,20 +257,14 @@ func newGateway(c Config, logger *slog.Logger) (http.Handler, *http.Transport, e
 		proxyScheme := "direct"
 		proxyAuth := false
 		var proxyConnectStatus atomic.Int32
-		if input.Proxy != nil {
-			proxyURL, err := input.Proxy.proxyURL()
-			if err != nil {
-				fail(400, "invalid_request", err.Error())
+		if proxyURL != nil {
+			proxyTransport, release := proxies.acquire(proxyURL, input.Proxy.ExpireAt)
+			if proxyTransport == nil {
+				fail(400, "proxy_expired", "proxy lease expired")
 				return
 			}
-			// Keep proxy connections and credentials scoped to this request.
-			proxyTransport := transport.Clone()
-			proxyTransport.Proxy = http.ProxyURL(proxyURL)
-			proxyTransport.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, response *http.Response) error {
-				proxyConnectStatus.Store(int32(response.StatusCode))
-				return nil
-			}
-			defer proxyTransport.CloseIdleConnections()
+			defer release()
+			out = out.WithContext(context.WithValue(ctx, connectStatusKey{}, &proxyConnectStatus))
 			proxyClient := *client
 			proxyClient.Transport = proxyTransport
 			requestClient = &proxyClient
@@ -300,7 +309,7 @@ func newGateway(c Config, logger *slog.Logger) (http.Handler, *http.Transport, e
 		stripHopHeaders(headers)
 		writeJSON(w, 200, ForwardResponse{RequestID: requestID, StatusCode: up.StatusCode, Headers: headers, Body: body, BodyEncoding: encoding})
 	})
-	return h, transport, nil
+	return h, &gatewayTransport{transport, proxies}, nil
 }
 
 // Report known causes without including signed URLs or proxy credentials.

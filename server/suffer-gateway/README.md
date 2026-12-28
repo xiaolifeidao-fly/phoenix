@@ -31,12 +31,19 @@
 | `relay_url` | 推荐，可选字符串；本次请求的完整 `http(s)://HOST[:PORT]/forward` 下级网关地址。省略或空字符串默认由当前网关执行，不需要配置映射；与非空 `relay` 同传返回 400 |
 | `relay` | 兼容旧调用的可选 alias，非空时查询服务配置 `relays`；未知 alias 返回 400 |
 | `proxy` | 可选，仅对本次请求生效的正向代理。传入时须提供 `port`（1–65535 的整数）及 `ip`（IPv4 或 IPv6 地址）或 `host`（DNS 主机名）。`scheme` 支持 `http`（默认）、`https`、`socks5` 和 `socks5h`。`username`、`password` 同时提供或同时省略 |
+| `proxy.expire_at` | 可选，代理到期的 Unix 时间戳，单位为秒。省略或为 0 时沿用每次请求独立建连的行为。已过期返回 HTTP 400 / `proxy_expired`，负值和毫秒级时间戳返回 HTTP 400 / `invalid_request` |
 
 普通 JSON body 若未传 Content-Type 自动设为 `application/json`；字符串 body 的 Content-Type 由调用方指定。表单中的字段值应先 URL 编码，不能直接拼接未编码的链接或 key。multipart 可以将完整 multipart 字节 Base64 编码，Content-Type 中指定对应 boundary。
 
 HTTP Host/TLS SNI 由 url 确定，Content-Length 由实际请求体计算，这两个 header 参数不会覆盖它们。逐跳头（Connection、Transfer-Encoding 等）按 HTTP 规范移除。外层请求的 headers 不会自动带给目标，平台鉴权请显式放在参数 headers/body 中。
 
 指定 `proxy` 时，`url` 仍填目标接口的完整 URL。HTTP 和 HTTPS 目标都支持。通过 HTTP 或 HTTPS 代理访问 HTTPS 目标时使用 CONNECT 隧道，网关仍校验目标 TLS 证书。代理认证和目标接口认证分别传入 `proxy` 和 `headers`（或目标需要的 `body`）。省略 `proxy` 时由 ECS 直连；指定代理后，代理不可用时不会回退直连。
+
+### 临时代理连接复用
+
+最终出网的网关按代理协议、地址、端口、认证信息和到期时间隔离连接。A 转发给 B 时保留原始 `proxy.expire_at`。该字段只在网关之间传递，不加入目标请求头。到期时间用于决定能否发起请求和复用连接，已在执行的请求仍受原超时控制。
+
+每个网关进程默认最多缓存 250 个代理，每个代理最多保留 2 个空闲连接。配置项 `proxy_pool_max_entries` 可设为 0 至 100000，0 关闭复用。容量满时先淘汰最近最少使用的代理。网关在每次请求前检查过期时间，每秒清理过期或闲置满 15 秒的池。清理不会中断在途请求。此限制只控制代理缓存和空闲连接，活动连接数仍随并发变化。
 
 ### 可选 A → B 单跳模式
 
@@ -121,7 +128,7 @@ curl http://127.0.0.1:18080/forward \
 - 旧版 `/etc/suffer-gateway/config.json` 可以继续使用，无需补充 `relays`。显式设置的请求大小上限保持原值。省略 `max_request_bytes` 时，新版默认上限从 16 MiB 提高到 32 MiB。
 - Barry 的表单请求继续使用原有 `POST /forward`。网关会移除转发请求和响应中的 `X-Suffer-*` 头。调用方应使用 HTTP 状态码和错误码判断失败，部分错误说明已细化。
 - 单网关部署先升级网关，再启用 blade-dy 的代理请求。使用两台网关时，先升级 B，再升级 A。部署脚本会重启服务，建议在低流量时段操作并保留旧发布包和配置。
-- 手动回退前，先停用依赖新字段的调用。旧程序无法解析含 `relays` 的配置文件，回退时需恢复旧配置。
+- 旧网关会拒绝未知字段 `proxy.expire_at`。所有网关副本升级完成后再升级 blade-dy。回退时先回退 blade-dy，再移除旧网关不支持的配置项（如 `proxy_pool_max_entries`），最后回退网关。
 
 ### 一键脚本（推荐）
 
@@ -204,6 +211,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/suffer-gateway 
 ```json
 {
   "listen": "172.16.1.10:18080",
+  "proxy_pool_max_entries": 250,
   "connect_timeout_seconds": 10,
   "request_timeout_seconds": 60,
   "max_request_bytes": 16777216,

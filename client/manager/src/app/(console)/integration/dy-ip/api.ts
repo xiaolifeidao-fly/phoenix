@@ -18,7 +18,7 @@ export interface PoolStatus {
 export interface DayStats {
   acquire: number; miss: number; fetch_calls: number; fetch_err: number; fetched: number; admitted: number;
   expired: number; suspect: number; evicted: number; reinstated: number; report_fail: number;
-  probe_fail?: number; failures?: Record<string, number>;
+  report_success?: number; probe_fail?: number; failures?: Record<string, number>;
 }
 export interface GroupSummary {
   date: string; today: boolean; pool: PoolStatus; day: DayStats;

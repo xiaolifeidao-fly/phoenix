@@ -17,7 +17,7 @@ import (
 )
 
 func testConfig() Config {
-	return Config{ConnectTimeoutSeconds: 1, RequestTimeoutSeconds: 2, MaxRequestBytes: 1 << 20, MaxResponseBytes: 1 << 20}
+	return Config{ProxyPoolMaxEntries: 250, ConnectTimeoutSeconds: 1, RequestTimeoutSeconds: 2, MaxRequestBytes: 1 << 20, MaxResponseBytes: 1 << 20}
 }
 func testGateway(t *testing.T, c Config) *httptest.Server {
 	t.Helper()
@@ -219,8 +219,10 @@ func TestHTTPSForwardViaProxy(t *testing.T) {
 	}))
 	defer target.Close()
 	targetAddr := target.Listener.Addr().String()
+	var connects atomic.Int32
 	wantAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte("user:pass"))
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		connects.Add(1)
 		if r.Method != "CONNECT" || r.Host != targetAddr || r.Header.Get("Authorization") != "" {
 			t.Error("unexpected CONNECT request")
 			w.WriteHeader(400)
@@ -275,11 +277,15 @@ func TestHTTPSForwardViaProxy(t *testing.T) {
 	password := "pass"
 	input := ForwardRequest{
 		URL: target.URL, Method: "GET", Headers: map[string]HeaderValues{"Authorization": {"Bearer platform-token"}},
-		Proxy: &ForwardProxy{Host: "localhost", Scheme: "http", Port: addr.Port, Username: "user", Password: &password},
+		Proxy: &ForwardProxy{ExpireAt: time.Now().Add(time.Minute).Unix(), Host: "localhost", Scheme: "http", Port: addr.Port, Username: "user", Password: &password},
 	}
 	status, output := forward(t, gateway, input)
 	if status != 200 || output.StatusCode != 200 || output.Body != "target" {
 		t.Fatal("HTTPS request did not reach the target through the authenticated tunnel")
+	}
+	status, output = forward(t, gateway, input)
+	if status != 200 || output.Body != "target" || connects.Load() != 1 {
+		t.Fatal("same lease did not reuse the HTTPS tunnel")
 	}
 	password = "rejected-test-proxy-password"
 	status, output = forward(t, gateway, input)

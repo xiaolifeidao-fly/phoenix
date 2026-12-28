@@ -1,5 +1,6 @@
 {
   "listen": "B_PRIVATE_IP:18080",
+  "proxy_pool_max_entries": 250,
   "connect_timeout_seconds": 10,
   "request_timeout_seconds": 60,
   "max_request_bytes": 16777216,

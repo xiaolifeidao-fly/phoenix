@@ -26,7 +26,7 @@ func TestLegacyPanelDirectForward(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.MaxRequestBytes != 16<<20 || len(cfg.Relays) != 0 {
+	if cfg.ProxyPoolMaxEntries != 250 || cfg.MaxRequestBytes != 16<<20 || len(cfg.Relays) != 0 {
 		t.Fatalf("old configuration changed: %+v", cfg)
 	}
 	gateway := testGateway(t, cfg)

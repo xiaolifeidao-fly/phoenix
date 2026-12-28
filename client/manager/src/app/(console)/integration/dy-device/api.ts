@@ -6,7 +6,10 @@ export interface RingLive {
   version: string; total: number; position: number; progress: number; round: number; pending: boolean; pending_total: number;
   nodes: number; node_names: string[] | null; dead: number; round_started_at: number; last_round_ms: number; built_at: number;
 }
-export interface RingDay { leased: number; used: number; skipped_dead: number; skipped_exp: number; rounds: number; reported: number; load_dead: number }
+export interface RingDay {
+  leased: number; used: number; skipped_dead: number; skipped_exp: number; rounds: number; reported: number; load_dead: number;
+  results?: Record<string, number>;
+}
 export interface RingOverview { kind: RingKind; live: RingLive; day: RingDay; hourly: { hour: number; leased: number; used: number }[] }
 export interface Overview { date: string; today: boolean; rings: RingOverview[] }
 export interface RecordUsage { id: string; uses: number; not_get_data?: number; errors?: number; reports: number; dead: boolean; dead_at: number }

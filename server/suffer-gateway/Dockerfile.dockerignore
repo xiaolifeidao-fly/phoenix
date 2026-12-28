@@ -3,4 +3,5 @@
 !main.go
 !config.go
 !proxy.go
+!proxy_pool.go
 !relay.go

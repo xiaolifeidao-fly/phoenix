@@ -1,6 +1,6 @@
 FROM golang:1.21-alpine AS builder
 WORKDIR /src
-COPY go.mod main.go config.go proxy.go relay.go ./
+COPY go.mod main.go config.go proxy.go proxy_pool.go relay.go ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/suffer-gateway .
 
 FROM alpine:3.23

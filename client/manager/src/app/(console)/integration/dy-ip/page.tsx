@@ -261,11 +261,22 @@ export default function DyIpPage() {
             <Typography.Text type="secondary">轮换中平均 {pool?.use_avg ?? 0} 次</Typography.Text>
           </Col>
           <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}分配次数`} value={day?.acquire ?? 0} loading={!overview} /><Typography.Text type={day?.miss ? "danger" : "secondary"}><Tooltip title="每次遍历本组未找到可用 IP 计 1 次。默认每 200 毫秒重试，最终成功也会保留之前的取空记录。">尝试取空 {(day?.miss ?? 0).toLocaleString()} 次</Tooltip></Typography.Text></Col>
-          <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}拉取 IP`} value={day?.fetched ?? 0} loading={!overview} /><Typography.Text type="secondary">调用 {day?.fetch_calls ?? 0} 次 · 失败 {day?.fetch_err ?? 0}</Typography.Text></Col>
+          <Col xs={12} md={6} xl={4}>
+            <Statistic title={`${dayLabel}拉取 IP`} value={day?.fetched ?? 0} loading={!overview} />
+            {day && <Typography.Text type="secondary">
+              调用 {day.fetch_calls.toLocaleString()} 次 · 成功 {(day.fetch_calls - day.fetch_err).toLocaleString()} · 失败 {day.fetch_err.toLocaleString()}
+            </Typography.Text>}
+          </Col>
           <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}入池次数`} value={day?.admitted ?? 0} loading={!overview} /><Typography.Text type="secondary">过期 {day?.expired ?? 0} · 剔除 {day?.evicted ?? 0}</Typography.Text></Col>
         </Row>
         {pool && day && <Typography.Text type="secondary">
-          生产节点：{pool.leader || "暂无活跃生产节点"} · 启用实例 {pool.instances} 个 · 请求失败上报 {day.report_fail.toLocaleString()} 次
+          生产节点：{pool.leader || "暂无活跃生产节点"} · 启用实例 {pool.instances} 个{" · "}
+          <Tooltip title="按代理连通上报计数，收到非 407 响应且无传输错误即计 1 次，不代表上游业务成功。仅统计升级后的请求，不含供应商拉取和自动复检。">
+            <Typography.Text type="success" style={{ whiteSpace: "nowrap" }}>
+              {dayLabel}代理调用成功 {day.report_success == null ? "—" : `${day.report_success.toLocaleString()} 次`}
+            </Typography.Text>
+          </Tooltip>
+          {" · "}请求失败上报 {day.report_fail.toLocaleString()} 次
           {checksEnabled ? ` · 复检通过 ${day.reinstated.toLocaleString()} 次 · 复检失败 ${day.probe_fail?.toLocaleString()} 次` : ` · 转可疑 ${day.suspect} 次`}
           {isToday ? " · 每 15 秒自动刷新" : " · 代理池和实例配置为实时数据，统计按所选日期及当时分组计算"}
         </Typography.Text>}
