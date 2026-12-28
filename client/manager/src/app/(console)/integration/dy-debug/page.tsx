@@ -16,6 +16,10 @@ const endpoints = [
   { path: "user/info", label: "用户信息", body: { secuid: "" }, hint: "在 secuid 中填入抖音用户的 secuid。" },
   { path: "video?mode=web", target: "/dy/video/get", label: "视频详情（Web 优先）", body: videoBody, hint: "在 videoId 中填入字符串形式的视频 ID 或抖音视频长链。" },
   { path: "video?mode=api", target: "/dy/video/getByApi", label: "视频详情（仅 API）", body: videoBody, hint: "在 videoId 中填入字符串形式的视频 ID 或抖音视频长链。仅调用签名 API，不访问分享页。设备和代理 IP 由 blade-dy 提供。" },
+  {
+    path: "favorites/list", label: "喜欢列表", body: { uid: "", sec_uid: "", max_cursor: "0" },
+    hint: "填写同一账号的 uid 和 sec_uid，均使用字符串。首页 max_cursor 填 0，翻页时填入上一次返回的 nextIndex，建议用字符串保留精度。",
+  },
   { path: "following/list", label: "关注列表", body: { user_id: "", secuid: "", count: 20 }, hint: "user_id 和 secuid 均为字符串，至少填写一项；建议同时填写同一目标账号的 user_id 和 secuid。secuid 会作为上游 sec_user_id 发送，仅填写 user_id 时不会自动补查 secuid。count 范围为 1–100，可添加 offset、max_time、min_time 翻页。" },
 ];
 

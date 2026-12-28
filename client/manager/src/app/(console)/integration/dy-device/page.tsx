@@ -1,17 +1,26 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Alert, Button, Card, Col, DatePicker, Empty, Input, Progress, Row, Segmented, Select, Space, Statistic, Table, Tabs, Tag,
+  Alert, Button, Card, Checkbox, Col, DatePicker, Empty, Input, Progress, Row, Segmented, Select, Space, Statistic, Table, Tabs, Tag,
   Tooltip, Typography,
 } from "antd";
 import { InfoCircleOutlined, ReloadOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
+import { WebDeviceCleanup } from "./WebDeviceCleanup";
 import { dyDeviceApi, type DeadList, type Overview, type RecordPage, type RecordQuery, type RingKind, type RingOverview } from "./api";
 
 const STAT_DAYS = 40;
 const USAGE_DAYS = 7;
+const failureColumns = [
+  { status: "NOT_GET_DATA", dataIndex: "not_get_data", hint: "上游返回了 JSON，但没有可用的 status_code，未取到当前值。" },
+  { status: "ERROR", dataIndex: "errors", hint: "收到完整的 HTTP 200 响应后，接口返回 ERROR，例如视频分享页缺少视频信息。不计代理连接失败、超时或读取失败。" },
+].map(({ status, dataIndex, hint }) => ({
+  title: <Tooltip title={hint}>{status} <InfoCircleOutlined /></Tooltip>,
+  dataIndex, align: "right" as const,
+  render: (n?: number) => n ? <Typography.Text strong type="danger">{n}</Typography.Text> : n ?? "—",
+}));
 const statsCalendar = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
 const errorText = (e: unknown) => (e instanceof Error ? e.message : "请求失败");
 const time = (ms: number) => (ms ? dayjs(ms).format("MM-DD HH:mm:ss") : "—");
@@ -59,6 +68,7 @@ export default function DyDevicePage() {
   const [kind, setKind] = useState<RingKind>("session");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [records, setRecords] = useState<RecordPage | null>(null);
+  const tabRequest = useRef(0);
   const [dead, setDead] = useState<DeadList | null>(null);
   const [query, setQuery] = useState<Omit<RecordQuery, "date" | "kind">>({ page: 1, size: 50, sort: "uses" });
   const [search, setSearch] = useState("");
@@ -71,12 +81,16 @@ export default function DyDevicePage() {
     try { setOverview(await dyDeviceApi.overview(dateText)); } catch (e) { setError(errorText(e)); } finally { setLoading(false); }
   }, [dateText]);
   const loadTab = useCallback(async () => {
+    const request = ++tabRequest.current;
     try {
       if (tab === "records") {
-        if (usageAvailable) setRecords(await dyDeviceApi.records({ ...query, kind, date: dateText }));
-        else setRecords(null);
-      } else setDead(await dyDeviceApi.dead(kind));
-    } catch (e) { setError(errorText(e)); }
+        const page = usageAvailable ? await dyDeviceApi.records({ ...query, kind, date: dateText }) : null;
+        if (request === tabRequest.current) setRecords(page);
+      } else {
+        const list = await dyDeviceApi.dead(kind);
+        if (request === tabRequest.current) setDead(list);
+      }
+    } catch (e) { if (request === tabRequest.current) setError(errorText(e)); }
   }, [tab, query, kind, dateText, usageAvailable]);
 
   useEffect(() => { if (active) void loadOverview(); }, [active, loadOverview]);
@@ -93,10 +107,12 @@ export default function DyDevicePage() {
   const nodeNames = live?.node_names?.join("、");
   const day = ring?.day;
   const legacyRecords = records && records.metric !== "used";
+  const showFailures = kind === "webdev" && typeof records?.total_not_get_data === "number" && typeof records.total_errors === "number";
   const dayLabel = isToday ? "今日" : date.format("M月D日");
 
   return (
     <Card title="DY 设备使用情况" extra={<Space wrap>
+      {kind === "webdev" && <WebDeviceCleanup onChanged={() => { void loadOverview(); void loadTab(); }} />}
       <DatePicker value={date} aria-label="统计日期（北京时间）" allowClear={false} showNow={false}
         onChange={(d) => { if (d) { setDate(d.isSame(today, "day") ? null : d); setQuery((q) => ({ ...q, page: 1 })); } }}
         disabledDate={(d) => d.isAfter(today, "day") || d.isBefore(today.subtract(STAT_DAYS - 1, "day"), "day")}
@@ -106,7 +122,10 @@ export default function DyDevicePage() {
       <Space direction="vertical" size={16} style={{ width: "100%" }}>
         {error && <Alert type="error" showIcon message={error} closable onClose={() => setError("")} />}
         <Space wrap align="center">
-          <Segmented<RingKind> value={kind} onChange={(v) => { setKind(v); setQuery((q) => ({ ...q, page: 1 })); setSearch(""); }}
+          <Segmented<RingKind> value={kind} onChange={(v) => {
+            setKind(v); setRecords(null); setDead(null); setSearch("");
+            setQuery((q) => ({ page: 1, size: q.size, sort: q.sort === "reports" || q.sort === "id" ? q.sort : "uses" }));
+          }}
             options={kinds.map((k) => {
               const r = overview?.rings.find((x) => x.kind === k.value);
               return { value: k.value, label: `${k.label}（${r?.live.total ?? 0}）` };
@@ -166,21 +185,39 @@ export default function DyDevicePage() {
                 ? <Alert type="info" showIcon message="当前服务尚未提供实际使用明细，请在 blade-dy 升级后刷新。" />
               : <Space direction="vertical" style={{ width: "100%" }}>
                 <Space wrap>
-                  <Select style={{ width: 160 }} value={query.sort} onChange={(v) => setQuery((q) => ({ ...q, sort: v, page: 1 }))}
-                    options={[{ value: "uses", label: "按使用次数" }, { value: "reports", label: "按失效上报" }, { value: "id", label: "按 ID" }]} />
+                  <Select style={{ width: 190 }} value={query.sort} onChange={(v) => setQuery((q) => ({ ...q, sort: v, page: 1 }))}
+                    options={[
+                      { value: "uses", label: "按使用次数" },
+                      ...(showFailures ? [
+                        { value: "not_get_data", label: "按 NOT_GET_DATA" },
+                        { value: "errors", label: "按 ERROR" },
+                      ] : []),
+                      { value: "reports", label: "按失效上报" }, { value: "id", label: "按 ID" },
+                    ]} />
                   <Input.Search style={{ width: 220 }} placeholder={`搜索${meta.unit} ID`} allowClear value={search} onChange={(e) => setSearch(e.target.value)}
                     onSearch={(v) => setQuery((q) => ({ ...q, q: v.trim(), page: 1 }))} />
+                  {showFailures && <Checkbox checked={!!query.failed_only} onChange={(e) => {
+                    const checked = e.target.checked;
+                    setQuery((q) => ({ ...q, failed_only: checked || undefined, page: 1 }));
+                  }}>仅看失败设备</Checkbox>}
                   {records && <Typography.Text type="secondary">
-                    共 {records.total} 条，实际使用 {records.total_uses} 次，单条 {records.min_uses}–{records.max_uses} 次（平均 {records.avg_uses}），失效上报 {records.reported} 条
+                    {query.q || query.failed_only ? "匹配" : "共"} {records.total} 条，当日实际使用 {records.total_uses} 次，单条 {records.min_uses}–{records.max_uses} 次（平均 {records.avg_uses}），失效上报 {records.reported} 条
                   </Typography.Text>}
                 </Space>
-                <Table rowKey="id" size="small" dataSource={records?.items ?? []} loading={!records}
-                  locale={{ emptyText: <Empty description="当天没有实际使用记录" /> }}
+                {showFailures && <Space wrap size="middle">
+                  <Typography.Text type="secondary">当日取值失败涉及 {records.failed_devices} 台设备</Typography.Text>
+                  <Typography.Text type={records.total_not_get_data ? "danger" : "secondary"}>NOT_GET_DATA {records.total_not_get_data} 次</Typography.Text>
+                  <Typography.Text type={records.total_errors ? "danger" : "secondary"}>ERROR {records.total_errors} 次</Typography.Text>
+                  <Typography.Text type="secondary">升级后开始统计，排除代理连接失败和超时，不影响设备轮询。</Typography.Text>
+                </Space>}
+                <Table rowKey="id" size="small" dataSource={records?.items ?? []} loading={!records} scroll={showFailures ? { x: 800 } : undefined}
+                  locale={{ emptyText: <Empty description={query.failed_only ? "没有符合条件的失败设备" : "当天没有实际使用记录"} /> }}
                   pagination={{ current: query.page, pageSize: query.size, total: records?.total ?? 0, showSizeChanger: true, pageSizeOptions: [20, 50, 100, 200],
                     onChange: (page, size) => setQuery((q) => ({ ...q, page, size })) }}
                   columns={[
                     { title: `${meta.unit} ID`, dataIndex: "id" },
                     { title: "实际使用次数", dataIndex: "uses", align: "right" },
+                    ...(showFailures ? failureColumns : []),
                     { title: "失效上报", dataIndex: "reports", align: "right", render: (n: number) => n ? <Typography.Text type="danger">{n}</Typography.Text> : 0 },
                     { title: "当前", render: (_, r) => r.dead ? <Tooltip title={`${time(r.dead_at)} 起跳过`}><Tag color="red">跳过中</Tag></Tooltip> : <Tag color="green">轮询中</Tag> },
                   ]} />

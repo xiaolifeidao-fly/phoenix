@@ -1,7 +1,11 @@
 import { instance, unwrapApiResponse, type ApiResponse } from "@/utils/axios";
 
+export const proxyGroups = ["DEFAULT", "DY当前值", "DY喜欢列表"] as const;
+export type ProxyGroup = (typeof proxyGroups)[number];
+
 export interface InstanceStats { name: string; calls: number; fetched: number; errors: number; last_error: string }
 export interface InstanceConfig {
+  group: ProxyGroup;
   name: string; api: string; akey?: string; endpoint: string; interval_sec: number; count: number;
   timespan: number; area: string; disabled: boolean; remark: string; updated_at?: number;
 }
@@ -15,11 +19,16 @@ export interface DayStats {
   acquire: number; miss: number; fetch_calls: number; fetch_err: number; fetched: number; admitted: number;
   expired: number; suspect: number; evicted: number; reinstated: number; report_fail: number;
 }
-export interface Overview {
+export interface GroupSummary {
   date: string; today: boolean; pool: PoolStatus; day: DayStats;
   hourly: { hour: number; acquire: number; fetched: number }[]; instances: InstanceStats[];
 }
+export interface Overview extends GroupSummary {
+  grouping_enabled: boolean;
+  groups: Record<ProxyGroup, GroupSummary>;
+}
 export interface ProxyView {
+  group: ProxyGroup;
   addr: string; inst: string; area: string; state: "active" | "suspect"; uses: number;
   fails: number; fetched_at: number; expire_at: number; remaining: number;
 }
@@ -38,6 +47,7 @@ export const dyIpApi = {
   overview: (date: string) => get<Overview>("/overview", { date }),
   proxies: () => get<ProxyView[]>("/proxies"),
   instances: () => get<InstanceList>("/instances"),
+  setGrouping: (enabled: boolean) => post<{ grouping_enabled: boolean }>("/instances/save?action=set_grouping", { enabled }),
   saveInstance: (input: InstanceConfig) => post<null>("/instances/save", input),
   deleteInstance: (name: string) => post<null>("/instances/delete", { name }),
   resumeInstance: (name: string) => post<null>("/instances/resume", { name }),

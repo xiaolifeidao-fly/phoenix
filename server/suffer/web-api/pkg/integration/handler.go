@@ -24,7 +24,7 @@ import (
 
 type Handler struct{}
 
-var dyDebugPaths = []string{"/douyin/user/convert", "/douyin/user/convert_uid", "/douyin/user/info", "/douyin/video", "/douyin/following/list"}
+var dyDebugPaths = []string{"/douyin/user/convert", "/douyin/user/convert_uid", "/douyin/user/info", "/douyin/video", "/douyin/following/list", "/douyin/favorites/list"}
 
 const (
 	dyVideoConvert = "/dy/video/convert"
@@ -57,6 +57,8 @@ func (Handler) RegisterHandler(group *gin.RouterGroup) {
 	}
 	group.GET("/integration/dy-device/inventory", forward("/internal/integration/dy-device/inventory"))
 	group.POST("/integration/dy-device/inventory/delete", forward("/internal/integration/dy-device/inventory/delete"))
+	group.GET("/integration/dy-device/inventory/cleanup", forward(dyCleanupPath))
+	group.POST("/integration/dy-device/inventory/cleanup", forward(dyCleanupPath))
 	group.POST("/integration/dy-device/register", forward("/internal/integration/dy-device/register"))
 	group.GET("/integration/dy-device/register/progress", forward("/internal/integration/dy-device/register/progress"))
 	for _, method := range []string{http.MethodPost, http.MethodGet} {
@@ -72,6 +74,7 @@ func (Handler) RegisterHandler(group *gin.RouterGroup) {
 	}
 }
 
+const dyCleanupPath = "/internal/integration/dy-device/inventory/cleanup"
 const dyRegistrationBatchesPath = "/internal/integration/dy-device/register/batches"
 
 // Keep the ID a single segment before URL.JoinPath normalizes the path.
@@ -183,9 +186,12 @@ func callBlade(c *gin.Context, path string) (json.RawMessage, error) {
 		return nil, fmt.Errorf("无法建立 %s 请求", service)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if isDYRegistrationBatch(path) {
+	if isDYRegistrationBatch(path) || path == dyCleanupPath {
 		owner := c.GetUint64("auth.userId")
 		if owner == 0 {
+			if path == dyCleanupPath {
+				return nil, errors.New("请登录后操作设备清理")
+			}
 			return nil, &dyBatchError{http.StatusForbidden, "请登录后操作注册批次"}
 		}
 		req.Header.Set("X-Registration-Owner", strconv.FormatUint(owner, 10))
@@ -267,6 +273,14 @@ func callBlade(c *gin.Context, path string) (json.RawMessage, error) {
 				}
 				if path != "/internal/integration/dy-device/register/progress" {
 					switch failure.Error {
+					case "invalid_cleanup_request":
+						return nil, errors.New("请检查清理方式和起止范围")
+					case "cleanup_busy":
+						return nil, errors.New("已有设备清理任务正在执行，请稍后重试")
+					case "cleanup_expired":
+						return nil, errors.New("清理预览已失效，请重新预览")
+					case "cleanup_failed":
+						return nil, errors.New("设备清理请求失败，请重新预览并核对库存")
 					case "device_has_sessions":
 						return nil, errors.New("该设备仍有关联会话，请先删除对应会话")
 					case "inventory_record_not_found":

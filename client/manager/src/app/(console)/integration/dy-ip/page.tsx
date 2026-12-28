@@ -4,17 +4,27 @@ import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert, Button, Card, Col, DatePicker, Empty, Form, Input, InputNumber, Modal, Popconfirm, Row,
-  Select, Space, Statistic, Switch, Table, Tabs, Tag, Tooltip, Typography,
+  Segmented, Select, Space, Statistic, Switch, Table, Tabs, Tag, Tooltip, Typography,
 } from "antd";
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { message } from "@/utils/notify";
 import {
-  dyIpApi, pauseReasons, type InstanceConfig,
+  dyIpApi, pauseReasons, proxyGroups, type ProxyGroup, type InstanceConfig,
   type InstanceView, type Overview, type ProxyView,
 } from "./api";
 
-const RETENTION_DAYS = 40;
+const groupOptions = proxyGroups.map((value) => ({ value, label: value }));
+const groupUsage: Record<ProxyGroup, string> = {
+  DEFAULT: "设备注册、关注列表及其他业务",
+  DY喜欢列表: "用户喜欢列表（App）",
+  DY当前值: "视频详情（含 Web）、用户信息、视频和用户链接转换",
+};
+function groupTag(group: ProxyGroup) {
+  return <Tooltip title={groupUsage[group]}><Tag color={group === "DY喜欢列表" ? "purple" : group === "DY当前值" ? "blue" : "default"}>{group}</Tag></Tooltip>;
+}
+
+const RETENTION_DAYS = 3;
 const statsCalendar = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
 const errorText = (e: unknown) => (e instanceof Error ? e.message : "请求失败");
 const time = (ms: number) => (ms ? dayjs(ms).format("MM-DD HH:mm:ss") : "—");
@@ -63,8 +73,8 @@ function HourlyBars({ data }: { data: Overview["hourly"] }) {
   );
 }
 
-function InstanceModal({ editing, defaultEndpoint, onClose, onSaved }: {
-  editing: InstanceView | "new" | null; defaultEndpoint: boolean; onClose: () => void; onSaved: (name: string) => void;
+function InstanceModal({ editing, initialGroup, availableGroups, defaultEndpoint, onClose, onSaved }: {
+  editing: InstanceView | "new" | null; initialGroup: ProxyGroup; availableGroups: ProxyGroup[]; defaultEndpoint: boolean; onClose: () => void; onSaved: (name: string, group: ProxyGroup) => void;
 }) {
   const [form] = Form.useForm<InstanceConfig & { enabled: boolean }>();
   const [saving, setSaving] = useState(false);
@@ -75,16 +85,16 @@ function InstanceModal({ editing, defaultEndpoint, onClose, onSaved }: {
     setError("");
     form.resetFields();
     form.setFieldsValue(isNew
-      ? { interval_sec: 10, count: 10, timespan: 3, enabled: true }
+      ? { group: initialGroup, interval_sec: 10, count: 10, timespan: 3, enabled: true }
       : { ...editing, akey: "", enabled: !editing.disabled });
-  }, [editing, isNew, form]);
+  }, [editing, isNew, initialGroup, form]);
   async function submit(v: InstanceConfig & { enabled: boolean }) {
     if (saving) return;
     setSaving(true); setError("");
     try {
       const { enabled, ...rest } = v;
       await dyIpApi.saveInstance({ ...rest, endpoint: rest.endpoint ?? "", area: rest.area ?? "", remark: rest.remark ?? "", disabled: !enabled });
-      onSaved(v.name);
+      onSaved(v.name, v.group);
     } catch (e) { setError(errorText(e)); } finally { setSaving(false); }
   }
   return (
@@ -92,6 +102,10 @@ function InstanceModal({ editing, defaultEndpoint, onClose, onSaved }: {
       onCancel={() => !saving && onClose()} onOk={() => form.submit()} confirmLoading={saving} okText="保存" destroyOnHidden width={560}>
       <Form form={form} layout="vertical" requiredMark={false} scrollToFirstError onFinish={submit}
         onFinishFailed={({ errorFields }) => setError(errorFields[0]?.errors[0] || "请检查实例配置")}>
+        <Form.Item name="group" label="代理分组" rules={[{ required: true, message: "请选择代理分组" }]}
+          extra={isNew ? "该实例拉取的 IP 仅供所选分组使用。" : "改组后新拉取的 IP 进入新组，原有 IP 留在原组直至过期。"}>
+          <Select options={availableGroups.map((value) => ({ value, label: value + " · " + groupUsage[value] }))} />
+        </Form.Item>
         <Form.Item name="name" label="实例名称" rules={[{ required: true, pattern: /^[A-Za-z0-9_-]{1,32}$/, message: "字母、数字、下划线或横线，最多 32 位" }]}>
           <Input disabled={!isNew} placeholder="如 zdy1" autoComplete="off" />
         </Form.Item>
@@ -128,16 +142,18 @@ function InstanceModal({ editing, defaultEndpoint, onClose, onSaved }: {
 
 export default function DyIpPage() {
   const active = usePathname() === "/integration/dy-ip";
+  const [group, setGroup] = useState<ProxyGroup | "">("");
   const [selectedDate, setDate] = useState<Dayjs | null>(null);
   const today = dayjs(statsCalendar.format(new Date()));
   const date = selectedDate ?? today;
   const isToday = date.isSame(today, "day");
   const dateText = isToday ? "" : date.format("YYYY-MM-DD");
+  const [switching, setSwitching] = useState(false);
   const [editing, setEditing] = useState<InstanceView | "new" | null>(null);
 
   const getOverview = useCallback(() => dyIpApi.overview(dateText), [dateText]);
-  const { data: overview, error: overviewError, loading, load: loadOverview } = usePanelData(getOverview);
-  const { data: proxies, error: proxyError, load: loadProxies } = usePanelData(dyIpApi.proxies);
+  const { data: totals, error: overviewError, loading, load: loadOverview } = usePanelData(getOverview);
+  const { data: allProxies, error: proxyError, load: loadProxies } = usePanelData(dyIpApi.proxies);
   const { data: instances, error: instanceError, loading: instancesLoading, load: loadInstances } = usePanelData(dyIpApi.instances);
   const loadMain = useCallback(() => {
     void loadInstances();
@@ -156,6 +172,29 @@ export default function DyIpPage() {
     try { await fn(); loadMain(); } catch (e) { message.error(errorText(e)); }
   }
 
+  async function setGrouping(enabled: boolean) {
+    if (switching) return;
+    setSwitching(true);
+    try {
+      const saved = await dyIpApi.setGrouping(enabled);
+      if (saved?.grouping_enabled !== enabled) throw new Error("服务未确认分组开关状态");
+      message.success(enabled ? "已启用代理分组" : "已关闭代理分组，所有业务使用 DEFAULT");
+    } catch (e) {
+      message.error("更新代理分组开关失败，" + errorText(e));
+    } finally {
+      await loadOverview();
+      setSwitching(false);
+    }
+  }
+
+  const grouping = totals?.grouping_enabled;
+  const switchReady = typeof grouping === "boolean" && !overviewError;
+  const overview = group ? totals?.groups?.[group] : totals;
+  const proxies = group ? allProxies?.filter((ip) => ip.group === group) : allProxies;
+  const rows = group ? instances?.items.filter((item) => item.group === group) : instances?.items;
+  const missing = proxyGroups.filter((g) => (grouping || g === "DEFAULT") && totals?.groups?.[g]?.pool.instances === 0);
+  const availableOptions = groupOptions.filter(({ value }) => totals?.groups?.[value]);
+  const availableGroups = availableOptions.map(({ value }) => value);
   const pool = overview?.pool;
   const day = overview?.day;
   const dayInst = useMemo(() => new Map((overview?.instances ?? []).map((s) => [s.name, s])), [overview]);
@@ -163,13 +202,37 @@ export default function DyIpPage() {
 
   return (
     <Card title="DY 代理 IP 管理" extra={<Space wrap>
-      <DatePicker value={date} aria-label="统计日期（北京时间）" allowClear={false} showNow={false}
+      <DatePicker value={date} aria-label="统计日期（北京时间，近 3 天）" allowClear={false} showNow={false}
         onChange={(d) => { if (d) setDate(d.isSame(today, "day") ? null : d); }}
         disabledDate={(d) => d.isAfter(today, "day") || d.isBefore(today.subtract(RETENTION_DAYS - 1, "day"), "day")}
-        presets={[{ label: "今天", value: today }, { label: "昨天", value: today.subtract(1, "day") }, { label: "7 天前", value: today.subtract(7, "day") }]} />
+        presets={[{ label: "今天", value: today }, { label: "昨天", value: today.subtract(1, "day") }, { label: "前天", value: today.subtract(2, "day") }]} />
       <Button icon={<ReloadOutlined />} onClick={loadMain} loading={loading}>刷新</Button>
     </Space>}>
       <Space direction="vertical" size={16} style={{ width: "100%" }}>
+        <Space wrap>
+          <Typography.Text strong>启用代理分组</Typography.Text>
+          <Switch aria-label="启用代理分组" checked={grouping === true} disabled={!switchReady || switching}
+            loading={switching} onChange={setGrouping} />
+          <Typography.Text type="secondary">
+            {!switchReady ? "正在确认分组状态" : grouping
+              ? "按业务分组取 IP，组内取空时不跨组。"
+              : "所有业务使用 DEFAULT。各实例仍按配置拉取 IP，开启前请确认各组库存。"}
+          </Typography.Text>
+          {switchReady && !grouping && availableGroups.map((g) => {
+            const ready = totals?.groups?.[g]?.pool;
+            if (g === "DEFAULT" || !ready || (ready.instances && ready.valid)) return null;
+            return <Tag key={g} color="orange">{g} {ready.instances ? "暂无有效 IP" : "暂无启用实例"}</Tag>;
+          })}
+        </Space>
+        <Space wrap>
+          <Segmented<ProxyGroup | ""> aria-label="代理分组" value={group} onChange={setGroup}
+            options={[{ value: "", label: "全部分组" }, ...availableOptions]} disabled={!totals?.groups} />
+          <Typography.Text type="secondary">{group ? (grouping ? "" : "开启分组后适用业务为") + groupUsage[group] : "按分组查看实时库存和所选日期的统计"}</Typography.Text>
+        </Space>
+        {totals && typeof grouping !== "boolean" && <Alert type="warning" showIcon message="当前服务版本暂不支持分组开关，请先升级 blade-dy。" />}
+        {missing.length > 0 && <Alert type="warning" showIcon
+          message={missing.map((g) => g + " 暂无启用实例（" + (grouping ? groupUsage[g] : "全部业务") + "）").join("；")}
+          description="请在实例管理中配置对应分组。该组库存用完后，请求将取不到代理 IP。" />}
         {overviewError && <Alert type="error" showIcon message={`统计概览加载失败：${overviewError}`} />}
         {instances && instances.items.length === 0 && (
           <Alert type="info" showIcon message={instances.config_fallback ? `尚未在管理端维护实例，当前使用部署配置中的 ${instances.config_fallback} 个实例。新增后以管理端为准。` : "尚未配置任何实例，请先在「实例管理」中新增。"} />
@@ -184,15 +247,28 @@ export default function DyIpPage() {
             <Statistic title="单 IP 本次入池分配次数" value={pool ? `${pool.use_min}–${pool.use_max}` : "—"} loading={!overview} />
             <Typography.Text type="secondary">轮换中平均 {pool?.use_avg ?? 0} 次</Typography.Text>
           </Col>
-          <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}分配次数`} value={day?.acquire ?? 0} loading={!overview} /><Typography.Text type={day?.miss ? "danger" : "secondary"}>取空 {day?.miss ?? 0} 次</Typography.Text></Col>
+          <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}分配次数`} value={day?.acquire ?? 0} loading={!overview} /><Typography.Text type={day?.miss ? "danger" : "secondary"}><Tooltip title="每次尝试取 IP 未命中计 1 次，等待期间可能重试多次。">取空 {day?.miss ?? 0} 次</Tooltip></Typography.Text></Col>
           <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}拉取 IP`} value={day?.fetched ?? 0} loading={!overview} /><Typography.Text type="secondary">调用 {day?.fetch_calls ?? 0} 次 · 失败 {day?.fetch_err ?? 0}</Typography.Text></Col>
           <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}入池次数`} value={day?.admitted ?? 0} loading={!overview} /><Typography.Text type="secondary">过期 {day?.expired ?? 0} · 剔除 {day?.evicted ?? 0}</Typography.Text></Col>
         </Row>
         {pool && day && <Typography.Text type="secondary">
           生产节点：{pool.leader || "暂无活跃生产节点"} · 启用实例 {pool.instances} 个 · 上报失败 {day.report_fail} 次 · 转可疑 {day.suspect} 次
-          {isToday ? " · 每 15 秒自动刷新" : " · 代理池为实时数据，其余为所选日期"}
+          {isToday ? " · 每 15 秒自动刷新" : " · 代理池和实例配置为实时数据，统计按所选日期及当时分组计算"}
         </Typography.Text>}
 
+        {!group && totals?.groups && (
+          <Table size="small" rowKey="value" dataSource={availableOptions} pagination={false}
+            scroll={{ x: 840 }} columns={[
+              { title: "分组", fixed: "left", dataIndex: "value", render: groupTag },
+              { title: "启用实例", align: "right", render: (_, row) => totals.groups[row.value].pool.instances },
+              { title: "有效 IP", align: "right", render: (_, row) => totals.groups[row.value].pool.valid },
+              { title: "可疑 IP", align: "right", render: (_, row) => totals.groups[row.value].pool.suspect },
+              { title: dayLabel + "分配", align: "right", render: (_, row) => totals.groups[row.value].day.acquire },
+              { title: dayLabel + "取空", align: "right", render: (_, row) => totals.groups[row.value].day.miss },
+              { title: dayLabel + "拉取", align: "right", render: (_, row) => totals.groups[row.value].day.fetched },
+              { title: dayLabel + "入池", align: "right", render: (_, row) => totals.groups[row.value].day.admitted },
+            ]} />
+        )}
         <Card size="small" title={`${dayLabel}每小时分配次数`}>
           {overview ? <HourlyBars data={overview.hourly} /> : <Empty />}
         </Card>
@@ -200,11 +276,12 @@ export default function DyIpPage() {
         <Tabs defaultActiveKey="pool" items={[
           {
             key: "pool", label: proxies ? `当前代理池（${proxies.length}）` : "当前代理池",
-            children: <Table<ProxyView> rowKey="addr" dataSource={proxies ?? []} size="small" scroll={{ x: 900 }} pagination={{ pageSize: 50, hideOnSinglePage: true }}
+            children: <Table<ProxyView> rowKey="addr" dataSource={proxies ?? []} size="small" scroll={{ x: 1020 }} pagination={{ pageSize: 50, hideOnSinglePage: true }}
               title={proxyError ? () => <Alert type="error" showIcon message={`代理池加载失败：${proxyError}`} /> : undefined}
               locale={{ emptyText: <Empty description="池内暂无 IP" /> }}
               columns={[
                 { title: "IP", dataIndex: "addr", fixed: "left" },
+                { title: "分组", dataIndex: "group", render: groupTag },
                 { title: "状态", dataIndex: "state", filters: [{ text: "轮换中", value: "active" }, { text: "可疑", value: "suspect" }], onFilter: (v, r) => r.state === v,
                   render: (s: string) => s === "active" ? <Tag color="green">轮换中</Tag> : <Tag color="orange">可疑</Tag> },
                 { title: "实例", dataIndex: "inst" },
@@ -221,16 +298,17 @@ export default function DyIpPage() {
               ]} />,
           },
           {
-            key: "instances", label: instances ? `实例管理（${instances.items.length}）` : "实例管理",
+            key: "instances", label: rows ? `实例管理（${rows.length}）` : "实例管理",
             children: <Space direction="vertical" style={{ width: "100%" }}>
               {instanceError && <Alert type="error" showIcon message={`实例列表刷新失败：${instanceError}`}
                 action={<Button size="small" onClick={loadInstances} loading={instancesLoading}>重试</Button>} />}
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditing("new")}>新增实例</Button>
-              <Table<InstanceView> rowKey="name" size="small" dataSource={instances?.items ?? []} scroll={{ x: 1280 }} pagination={false}
+              <Button type="primary" icon={<PlusOutlined />} disabled={!totals?.groups} onClick={() => setEditing("new")}>新增实例</Button>
+              <Table<InstanceView> rowKey="name" size="small" dataSource={rows ?? []} scroll={{ x: 1400 }} pagination={false}
                 loading={!instances && instancesLoading}
                 locale={{ emptyText: <Empty description={instances ? "暂无实例" : "尚未取得实例列表"} /> }}
                 columns={[
                   { title: "名称", dataIndex: "name", fixed: "left", width: 110 },
+                  { title: "分组", dataIndex: "group", width: 115, render: groupTag },
                   { title: "状态", width: 150, render: (_, r) => r.disabled ? <Tag>已停用</Tag> : r.paused
                     ? <Tooltip title={`约 ${r.paused_sec} 秒后自动恢复`}><Tag color="red">暂停：{reason(r.paused)}</Tag></Tooltip> : <Tag color="green">运行</Tag> },
                   { title: "api / akey", width: 200, render: (_, r) => <span style={{ whiteSpace: "nowrap" }}>{r.api} · {r.akey_masked}</span> },
@@ -245,7 +323,7 @@ export default function DyIpPage() {
                   } },
                   { title: "备注", dataIndex: "remark", render: (v: string) => v || "—" },
                   { title: "操作", fixed: "right", width: 230, render: (_, r) => <Space size={6}>
-                    <Button size="small" onClick={() => setEditing(r)}>编辑</Button>
+                    <Button size="small" disabled={!totals?.groups || !r.group} onClick={() => setEditing(r)}>编辑</Button>
                     {r.paused && <Button size="small" onClick={() => act(() => dyIpApi.resumeInstance(r.name))}>解除暂停</Button>}
                     <Popconfirm title={`删除实例 ${r.name}？已拉取的 IP 会用到过期为止。`} onConfirm={() => act(() => dyIpApi.deleteInstance(r.name))}>
                       <Button size="small" danger>删除</Button>
@@ -256,8 +334,8 @@ export default function DyIpPage() {
           },
         ]} />
       </Space>
-      <InstanceModal editing={editing} defaultEndpoint={!!instances?.default_endpoint} onClose={() => setEditing(null)}
-        onSaved={(name) => { setEditing(null); message.success(`实例 ${name} 已保存`); loadMain(); }} />
+      <InstanceModal availableGroups={availableGroups} editing={editing} initialGroup={group || "DEFAULT"} defaultEndpoint={!!instances?.default_endpoint} onClose={() => setEditing(null)}
+        onSaved={(name, savedGroup) => { setEditing(null); if (group) setGroup(savedGroup); message.success(`实例 ${name} 已保存`); loadMain(); }} />
     </Card>
   );
 }

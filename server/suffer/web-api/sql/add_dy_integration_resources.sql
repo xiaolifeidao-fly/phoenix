@@ -19,6 +19,7 @@ FROM (
   UNION ALL SELECT 'DY 失效设备与会话', 'dyIntegrationDeviceDead', '/integration/dy-device/dead'
   UNION ALL SELECT 'DY 设备库存查询', 'dyIntegrationInventory', '/integration/dy-device/inventory'
   UNION ALL SELECT 'DY 删除设备库存', 'dyIntegrationInventoryDelete', '/integration/dy-device/inventory/delete'
+  UNION ALL SELECT 'DY 批量清理 Web 设备', 'dyIntegrationInventoryCleanup', '/integration/dy-device/inventory/cleanup'
   UNION ALL SELECT 'DY 单台设备注册', 'dyIntegrationRegister', '/integration/dy-device/register'
   UNION ALL SELECT 'DY 单台注册进度', 'dyIntegrationRegisterProgress', '/integration/dy-device/register/progress'
   UNION ALL SELECT 'DY 设备注册批次列表与创建', 'dyIntegrationBatches', '/integration/dy-device/register/batches'
@@ -28,6 +29,7 @@ FROM (
   UNION ALL SELECT 'DY 主页UID转换测试', 'dyIntegrationDebugConvertUID', '/integration/dy-debug/user/convert_uid'
   UNION ALL SELECT 'DY 用户信息测试', 'dyIntegrationDebugInfo', '/integration/dy-debug/user/info'
   UNION ALL SELECT 'DY 视频信息测试', 'dyIntegrationDebugVideo', '/integration/dy-debug/video'
+  UNION ALL SELECT 'DY 喜欢列表测试', 'dyIntegrationDebugFavorites', '/integration/dy-debug/favorites/list'
   UNION ALL SELECT 'DY 关注列表测试', 'dyIntegrationDebugFollowing', '/integration/dy-debug/following/list'
 ) t
 WHERE NOT EXISTS (
@@ -50,6 +52,7 @@ WHERE r.resource_url IN (
   '/integration/dy-device/dead',
   '/integration/dy-device/inventory',
   '/integration/dy-device/inventory/delete',
+  '/integration/dy-device/inventory/cleanup',
   '/integration/dy-device/register',
   '/integration/dy-device/register/progress',
   '/integration/dy-device/register/batches',
@@ -59,7 +62,8 @@ WHERE r.resource_url IN (
   '/integration/dy-debug/user/convert_uid',
   '/integration/dy-debug/user/info',
   '/integration/dy-debug/video',
-  '/integration/dy-debug/following/list'
+  '/integration/dy-debug/following/list',
+  '/integration/dy-debug/favorites/list'
 )
   AND r.active = 1
   AND NOT EXISTS (

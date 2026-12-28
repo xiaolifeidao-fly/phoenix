@@ -2,6 +2,8 @@
 
 Phoenix 管理端在「对账」下方提供设备库存、设备使用情况、接口调试和代理 IP 管理。服务端转发路径为 `manager → suffer/web-api → blade-dy`。设备库存及代理配置由 blade-dy 管理。
 
+「喜欢列表」将 `POST /integration/dy-debug/favorites/list` 转发至 `/blade-dy/douyin/favorites/list`。填写同一账号的 `uid` 和 `sec_uid`，首页 `max_cursor` 填 `"0"`，翻页填返回的 `nextIndex`。已有环境可单独执行[喜欢列表调试权限 SQL](sql/add_dy_favorites_debug_resource.sql)。blade-dy 需要配置 `BLADE_DY_FAVORITES_URL` 指向 Python 的 `/appsign/video/favorite`。已启用代理分组时，请先为「DY喜欢列表」分配实例并确认有可用 IP。
+
 视频详情调试共用原有 `POST /integration/dy-debug/video` 权限。选择「Web 优先」时，`mode=web` 转到 `/blade-dy/dy/video/get`。选择「仅 API」时，`mode=api` 转到 `/blade-dy/dy/video/getByApi`，跳过分享页。两者均接受 `{"videoId":"123"}`。省略 `mode` 时仍转到 `/blade-dy/douyin/video`。
 
 「Web 优先」支持选择主动降级。默认「不降级」发送 `degrade=false`，保留 H.265 和失败阈值触发的自动降级。「降级」发送 `degrade=true`，直接调用签名 API。`degrade` 通过 URL 查询参数传递，请求体保持不变。

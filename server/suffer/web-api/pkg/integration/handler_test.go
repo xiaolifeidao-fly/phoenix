@@ -23,6 +23,7 @@ func TestBladeUpstreamRequestURI(t *testing.T) {
 		{"dy_prefix", "/blade-dy", "/integration/dy-device/inventory?status=ready", "/blade-dy/internal/integration/dy-device/inventory?status=ready"},
 		{"dy_prefix_slash", "/blade-dy/", "/integration/dy-device/register/progress?progress_id=fixture", "/blade-dy/internal/integration/dy-device/register/progress?progress_id=fixture"},
 		{"dy_base_path", "/gateway", "/integration/dy-debug/user/convert", "/gateway/blade-dy/douyin/user/convert"},
+		{"dy_favorites", "/blade-dy/", "/integration/dy-debug/favorites/list", "/blade-dy/douyin/favorites/list"},
 		{"dy_base_path_prefix", "/gateway/blade-dy/", "/integration/dy-debug/following/list", "/gateway/blade-dy/douyin/following/list"},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
@@ -123,6 +124,9 @@ func TestDYManagementRoutes(t *testing.T) {
 		if r.Header.Get("X-Blade-Token") != "service-token" || r.Header.Get("Cookie") != "" || r.Header.Get("token") != "" {
 			t.Error("expected only the configured internal token")
 		}
+		if r.URL.Path == "/blade-dy"+dyCleanupPath && r.Header.Get("X-Registration-Owner") != "55" {
+			t.Error("cleanup owner must come from the authenticated user")
+		}
 		if r.URL.Path == "/blade-dy/internal/integration/dy-device/inventory/delete" {
 			w.WriteHeader(http.StatusConflict)
 			fmt.Fprint(w, `{"code":1,"error":"device_has_sessions"}`)
@@ -136,14 +140,15 @@ func TestDYManagementRoutes(t *testing.T) {
 	router := dyBatchTestRouter(55)
 	for _, route := range []string{
 		"GET dy-ip/overview?date=2026-12-03", "GET dy-ip/proxies", "GET dy-ip/instances",
-		"POST dy-ip/instances/save", "POST dy-ip/instances/delete", "POST dy-ip/instances/resume",
+		"POST dy-ip/instances/save", "POST dy-ip/instances/save?action=set_grouping", "POST dy-ip/instances/delete", "POST dy-ip/instances/resume",
 		"GET dy-device/overview", "GET dy-device/records?kind=session&page=2&size=20",
 		"GET dy-device/dead?kind=webdev", "GET dy-device/inventory?source=dy_session&limit=20&offset=40",
-		"POST dy-device/inventory/delete",
+		"POST dy-device/inventory/delete", "POST dy-device/inventory/cleanup", "GET dy-device/inventory/cleanup",
 	} {
 		method, path, _ := strings.Cut(route, " ")
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, "/integration/"+path, strings.NewReader("{}"))
+		req.Header.Set("X-Registration-Owner", "999")
 		req.Header.Set("token", "manager-only")
 		req.Header.Set("Cookie", "session=manager-only")
 		req.Header.Set("X-Blade-Token", "ignore-me")
@@ -162,5 +167,34 @@ func TestDYManagementRoutes(t *testing.T) {
 		} else if result.Data != method+" /blade-dy/internal/integration/"+path {
 			t.Errorf("%s: unexpected upstream request: %s", route, rec.Body)
 		}
+	}
+}
+
+func TestDYFavoritesDebug(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	const body = `{"uid":"9007199254740993","sec_uid":"SEC","max_cursor":"9007199254740993"}`
+	const traceID = "favorites-debug-trace-123456"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, err := io.ReadAll(r.Body)
+		if err != nil || string(got) != body || r.URL.RequestURI() != "/blade-dy/douyin/favorites/list" || r.Method != "POST" || r.Header.Get(dyTraceHeader) != traceID {
+			t.Error("favorites request changed or missing trace")
+		}
+		fmt.Fprint(w, `{"code":0,"data":{"nextIndex":9007199254740995},"error":null}`)
+	}))
+	defer upstream.Close()
+	t.Setenv("BLADE_DY_INTERNAL_URL", upstream.URL)
+	engine := gin.New()
+	Handler{}.RegisterHandler(engine.Group(""))
+	req := httptest.NewRequest("POST", "/integration/dy-debug/favorites/list?token=private", strings.NewReader(body))
+	req.Header.Set(dyTraceHeader, traceID)
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	var out struct {
+		Success bool
+		Data    string
+	}
+	if json.Unmarshal(rec.Body.Bytes(), &out) != nil || !out.Success || !strings.Contains(out.Data, "9007199254740995") || rec.Header().Get(dyTraceHeader) != traceID {
+		t.Fatalf("lost debug cursor or trace: %s", rec.Body)
 	}
 }
