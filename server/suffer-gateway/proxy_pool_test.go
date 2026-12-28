@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -73,7 +76,7 @@ func TestPoolLimitsAndIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 		tr, release := p.acquire(u, until)
-		release()
+		release(true)
 		return tr
 	}
 	const a = "http://u:a@127.0.0.1:1"
@@ -146,8 +149,10 @@ func TestPoolEvictionDuringRequest(t *testing.T) {
 	defer p.clear()
 	u, _ := url.Parse(proxy.URL)
 	until := time.Now().Add(time.Minute).Unix()
+	_, prime := p.acquire(u, until)
+	prime(true)
 	tr, release := p.acquire(u, until)
-	defer release()
+	defer release(true)
 	done := make(chan error, 1)
 	go func() {
 		r, err := (&http.Client{Transport: tr, Timeout: 3 * time.Second}).Get("http://target.invalid/")
@@ -169,7 +174,7 @@ func TestPoolEvictionDuringRequest(t *testing.T) {
 	}
 	other, _ := url.Parse("http://127.0.0.1:1234")
 	_, free := p.acquire(other, until)
-	free()
+	free(true)
 	close(finish)
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -188,7 +193,7 @@ func TestConcurrentProxyPool(t *testing.T) {
 			for j := 0; j < 80; j++ {
 				u, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", 1+(j+k)%12))
 				_, release := p.acquire(u, until)
-				release()
+				release(true)
 			}
 		}(i)
 	}
@@ -198,4 +203,130 @@ func TestConcurrentProxyPool(t *testing.T) {
 	if len(p.entries) != 8 || p.lru.Len() != 8 {
 		t.Error("cache over capacity")
 	}
+}
+
+type failedResponseWriter struct{ *httptest.ResponseRecorder }
+
+func (failedResponseWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestProxyAdmissionRequiresSuccessfulResponse(t *testing.T) {
+	unblock := make(chan struct{})
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect":
+			w.WriteHeader(302)
+		case "/denied":
+			w.WriteHeader(407)
+		case "/busy":
+			w.WriteHeader(503)
+		case "/truncated":
+			w.Header().Set("Content-Length", "10")
+			io.WriteString(w, "short")
+		case "/large":
+			io.WriteString(w, "too large")
+		case "/timeout":
+			<-unblock
+		default:
+			w.WriteHeader(201)
+			io.WriteString(w, "ok")
+		}
+	}))
+	defer proxy.Close()
+	defer close(unblock)
+	cfg := testConfig()
+	cfg.MaxResponseBytes = 8
+	h, tr, err := newGateway(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.CloseIdleConnections()
+	px := &ForwardProxy{IP: "127.0.0.1", Port: proxy.Listener.Addr().(*net.TCPAddr).Port, ExpireAt: time.Now().Unix() + 60}
+	for _, tc := range []struct {
+		path                    string
+		wantStatus, wantEntries int
+	}{
+		{"redirect", 200, 0}, {"denied", 200, 0}, {"busy", 200, 0},
+		{"truncated", 502, 0}, {"large", 502, 0}, {"timeout", 504, 0},
+		{"write-error", 200, 0}, {"success", 200, 1},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			input := ForwardRequest{URL: "http://target.invalid/" + tc.path, Method: "GET", Proxy: px}
+			if tc.path == "timeout" {
+				input.TimeoutMS = 50
+			}
+			data, err := json.Marshal(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			var w http.ResponseWriter = rec
+			if tc.path == "write-error" {
+				w = failedResponseWriter{rec}
+			}
+			h.ServeHTTP(w, httptest.NewRequest("POST", "/forward", bytes.NewReader(data)))
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("outer status %d, want %d", rec.Code, tc.wantStatus)
+			}
+			p := tr.proxies
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if len(p.entries) != tc.wantEntries || p.lru.Len() != tc.wantEntries {
+				t.Fatalf("cached %d entries after %s, want %d", len(p.entries), tc.path, tc.wantEntries)
+			}
+		})
+	}
+}
+
+func TestProxyAdmissionDoesNotEvictOnFailure(t *testing.T) {
+	p := newProxyPool(&http.Transport{}, 1)
+	defer p.clear()
+	a, _ := url.Parse("http://127.0.0.1:9011")
+	b, _ := url.Parse("http://127.0.0.1:9012")
+	exp := time.Now().Unix() + 60
+	old, finish := p.acquire(a, exp)
+	finish(true)
+	p.mu.Lock()
+	stamp := p.entries[a.String()].lastUsed
+	p.mu.Unlock()
+	_, failed := p.acquire(b, exp)
+	_, renew := p.acquire(a, exp+1)
+	_, hit := p.acquire(a, exp)
+	hit(false)
+	failed(false)
+	renew(false)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if e := p.entries[a.String()]; e == nil || e.transport != old || e.lastUsed != stamp || len(p.entries) != 1 {
+		t.Error("failed request evicted or refreshed the validated entry")
+	}
+}
+
+func TestConcurrentFirstResponses(t *testing.T) {
+	p := newProxyPool(&http.Transport{}, 1)
+	defer p.clear()
+	u, _ := url.Parse("http://127.0.0.1:9013")
+	exp := time.Now().Unix() + 60
+	a, slow := p.acquire(u, exp)
+	b, fast := p.acquire(u, exp)
+	_, failed := p.acquire(u, exp)
+	if a == b || len(p.entries) != 0 || p.lru.Len() != 0 {
+		t.Fatal("unverified connection shared before first response")
+	}
+	fast(true)
+	failed(false)
+	slow(true)
+	got, done := p.acquire(u, exp)
+	if got != b {
+		t.Error("late response displaced first success")
+	}
+	done(true)
+	_, stale := p.acquire(u, exp+1)
+	newest, ready := p.acquire(u, exp+2)
+	ready(true)
+	stale(true)
+	got, done = p.acquire(u, exp+2)
+	if got != newest {
+		t.Error("older lease replaced a newer one")
+	}
+	done(true)
 }

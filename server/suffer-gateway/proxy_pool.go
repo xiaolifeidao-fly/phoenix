@@ -66,16 +66,17 @@ func (p *proxyPool) newTransport(u *url.URL) *http.Transport {
 	return tr
 }
 
-// acquire returns nil for expired leases. Eviction only closes idle connections;
-// outstanding requests close any connections they return to retired transports.
-func (p *proxyPool) acquire(u *url.URL, expires int64) (*http.Transport, func()) {
+// A miss gets a private transport. Only a complete successful exchange can
+// publish it to other requests or displace a previously validated proxy.
+func (p *proxyPool) acquire(u *url.URL, expires int64) (*http.Transport, func(bool)) {
 	if expires == 0 || p.limit == 0 {
 		if expires != 0 && expires <= time.Now().Unix() {
 			return nil, nil
 		}
 		tr := p.newTransport(u)
-		return tr, tr.CloseIdleConnections
+		return tr, func(bool) { tr.CloseIdleConnections() }
 	}
+
 	key := u.String()
 	p.mu.Lock()
 	now := time.Now()
@@ -83,49 +84,66 @@ func (p *proxyPool) acquire(u *url.URL, expires int64) (*http.Transport, func())
 		p.mu.Unlock()
 		return nil, nil
 	}
-	e := p.entries[key]
+	if e := p.entries[key]; e != nil && e.expires == expires && !e.idle(now) {
+		e.active++
+		p.mu.Unlock()
+		return e.transport, func(ok bool) { p.release(e, ok) }
+	}
+	p.mu.Unlock()
+
+	tr := p.newTransport(u)
+	tr.MaxIdleConns = proxyIdleLimit
+	tr.MaxIdleConnsPerHost = proxyIdleLimit
+	tr.IdleConnTimeout = proxyIdleTimeout
+	return tr, func(ok bool) {
+		if !ok || !p.admit(key, expires, tr) {
+			tr.CloseIdleConnections()
+		}
+	}
+}
+
+// Simultaneous first requests may finish in any order. Keep the first valid
+// transport for a lease and never replace a newer lease with a late response.
+func (p *proxyPool) admit(key string, expires int64, tr *http.Transport) bool {
+	p.mu.Lock()
+	now := time.Now()
+	current := p.entries[key]
+	if expires <= now.Unix() || (current != nil && current.expires >= expires && !current.idle(now)) {
+		p.mu.Unlock()
+		return false
+	}
 	var retired *http.Transport
-	if e != nil && (e.expires != expires || e.idle(now)) {
-		retired = p.remove(e)
-		e = nil
+	if current != nil {
+		retired = p.remove(current)
+	} else if len(p.entries) >= p.limit {
+		retired = p.remove(p.lru.Back().Value.(*proxyEntry))
 	}
-	if e == nil {
-		if len(p.entries) >= p.limit {
-			retired = p.remove(p.lru.Back().Value.(*proxyEntry))
-		}
-		tr := p.newTransport(u)
-		tr.MaxIdleConns = proxyIdleLimit
-		tr.MaxIdleConnsPerHost = proxyIdleLimit
-		tr.IdleConnTimeout = proxyIdleTimeout
-		e = &proxyEntry{key: key, expires: expires, transport: tr}
-		e.element = p.lru.PushFront(e)
-		p.entries[key] = e
-		if p.timer == nil {
-			p.timer = time.AfterFunc(time.Second, p.sweep)
-		}
-	} else {
-		p.lru.MoveToFront(e.element)
+	e := &proxyEntry{key: key, expires: expires, lastUsed: now, transport: tr}
+	e.element = p.lru.PushFront(e)
+	p.entries[key] = e
+	if p.timer == nil {
+		p.timer = time.AfterFunc(time.Second, p.sweep)
 	}
-	e.active++
 	p.mu.Unlock()
 	if retired != nil {
 		retired.CloseIdleConnections()
 	}
-	return e.transport, func() { p.release(e) }
+	return true
 }
 
 func (e *proxyEntry) idle(now time.Time) bool {
 	return e.active == 0 && now.Sub(e.lastUsed) >= proxyIdleTimeout
 }
 
-func (p *proxyPool) release(e *proxyEntry) {
+func (p *proxyPool) release(e *proxyEntry, ok bool) {
 	p.mu.Lock()
 	e.active--
-	e.lastUsed = time.Now()
+	now := time.Now()
 	if e.element != nil {
-		if e.expires <= e.lastUsed.Unix() {
+		if e.expires <= now.Unix() || (!ok && e.idle(now)) {
 			p.remove(e)
-		} else {
+		} else if ok {
+			e.lastUsed = now
 			p.lru.MoveToFront(e.element)
 		}
 	}

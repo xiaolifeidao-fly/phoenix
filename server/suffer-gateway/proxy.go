@@ -257,13 +257,14 @@ func newGateway(c Config, logger *slog.Logger) (http.Handler, *gatewayTransport,
 		proxyScheme := "direct"
 		proxyAuth := false
 		var proxyConnectStatus atomic.Int32
+		var proxyOK bool
 		if proxyURL != nil {
 			proxyTransport, release := proxies.acquire(proxyURL, input.Proxy.ExpireAt)
 			if proxyTransport == nil {
 				fail(400, "proxy_expired", "proxy lease expired")
 				return
 			}
-			defer release()
+			defer func() { release(proxyOK && ctx.Err() == nil) }()
 			out = out.WithContext(context.WithValue(ctx, connectStatusKey{}, &proxyConnectStatus))
 			proxyClient := *client
 			proxyClient.Transport = proxyTransport
@@ -307,7 +308,9 @@ func newGateway(c Config, logger *slog.Logger) (http.Handler, *gatewayTransport,
 		}
 		headers := up.Header.Clone()
 		stripHopHeaders(headers)
-		writeJSON(w, 200, ForwardResponse{RequestID: requestID, StatusCode: up.StatusCode, Headers: headers, Body: body, BodyEncoding: encoding})
+		err = writeJSON(w, 200, ForwardResponse{RequestID: requestID, StatusCode: up.StatusCode, Headers: headers, Body: body, BodyEncoding: encoding})
+		// The outer 200 only confirms forwarding. Use the actual upstream status.
+		proxyOK = err == nil && up.StatusCode >= 200 && up.StatusCode < 300
 	})
 	return h, &gatewayTransport{transport, proxies}, nil
 }
@@ -412,8 +415,8 @@ func stripHopHeaders(headers http.Header) {
 		headers.Del(name)
 	}
 }
-func writeJSON(w http.ResponseWriter, status int, value any) {
+func writeJSON(w http.ResponseWriter, status int, value any) error {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(value)
+	return json.NewEncoder(w).Encode(value)
 }
