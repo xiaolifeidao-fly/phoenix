@@ -82,7 +82,7 @@ export function EndpointSummary({ day, date, label }: SummaryProps) {
               { title: "原因", render: (_, row) => <>
                 {compact && <div>{category(row.type)}</div>}
                 {row.code === "NO_VIDEO_DETAIL" ? (
-                  <Tooltip title="查看最近 10 条视频 ID 和完整响应">
+                  <Tooltip title="查看视频 ID 和该视频最近一次异常的完整响应">
                     <button type="button" className={styles.trigger} onClick={() => setShowVideos(true)}
                       aria-haspopup="dialog">{row.name}<RightOutlined /></button>
                   </Tooltip>

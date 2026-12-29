@@ -84,7 +84,7 @@ export function VideoFailures({ date, path, mode }: Scope) {
 
   return <div className={styles.panel}>
     <div className={styles.toolbar}>
-      <span>所有接口共保留最近 10 条 · 北京时间</span>
+      <span>所有接口按视频 ID 去重，保留最近 50 条 · 北京时间</span>
       <Button icon={<ReloadOutlined />} loading={loading} onClick={refresh}>刷新</Button>
     </div>
     {loading ? <div className={styles.notice}><Skeleton active paragraph={{ rows: 6 }} /></div>
@@ -106,7 +106,7 @@ export function VideoFailures({ date, path, mode }: Scope) {
           </div>
         </div>
         {active ? <ResponseView key={active.id} item={active} refresh={refresh} />
-          : <Empty description="最近 10 条中没有符合当前接口和日期的记录。">
+          : <Empty description="各视频的最新异常中，没有符合当前接口和日期的记录。">
             <Button onClick={() => setScoped(false)}>查看全部记录</Button>
           </Empty>}
       </div>}
