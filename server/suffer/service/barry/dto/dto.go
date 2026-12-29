@@ -618,13 +618,15 @@ type SaveAssignUidRuleDTO struct {
 // AssignVideoRuleDTO 分配策略-视频(候选任务)维度过滤规则, 按品类(shopCategoryId)维护, shop 域.
 type AssignVideoRuleDTO struct {
 	BarryBaseDTO
-	ShopCategoryID     int64  `json:"shopCategoryId"`
-	Enabled            bool   `json:"enabled"`
-	URLFilterEnabled   bool   `json:"urlFilterEnabled"`
-	URLKeywords        string `json:"urlKeywords,omitempty"`
-	URLIncludeEnabled  bool   `json:"urlIncludeEnabled"`
-	URLIncludeKeywords string `json:"urlIncludeKeywords,omitempty"`
-	AdFilterEnabled    bool   `json:"adFilterEnabled"`
+	ShopCategoryID         int64  `json:"shopCategoryId"`
+	Enabled                bool   `json:"enabled"`
+	URLFilterEnabled       bool   `json:"urlFilterEnabled"`
+	URLKeywords            string `json:"urlKeywords,omitempty"`
+	URLIncludeEnabled      bool   `json:"urlIncludeEnabled"`
+	URLIncludeKeywords     string `json:"urlIncludeKeywords,omitempty"`
+	AdFilterEnabled        bool   `json:"adFilterEnabled"`
+	VideoTypeFilterEnabled bool   `json:"videoTypeFilterEnabled"`
+	VideoTypes             string `json:"videoTypes"`
 }
 
 type AssignVideoRuleQueryDTO struct {
@@ -633,14 +635,16 @@ type AssignVideoRuleQueryDTO struct {
 }
 
 type SaveAssignVideoRuleDTO struct {
-	ID                 int    `json:"id,omitempty"`
-	ShopCategoryID     int64  `json:"shopCategoryId"`
-	Enabled            bool   `json:"enabled"`
-	URLFilterEnabled   bool   `json:"urlFilterEnabled"`
-	URLKeywords        string `json:"urlKeywords,omitempty"`
-	URLIncludeEnabled  bool   `json:"urlIncludeEnabled"`
-	URLIncludeKeywords string `json:"urlIncludeKeywords,omitempty"`
-	AdFilterEnabled    bool   `json:"adFilterEnabled"`
+	ID                     int     `json:"id,omitempty"`
+	ShopCategoryID         int64   `json:"shopCategoryId"`
+	Enabled                bool    `json:"enabled"`
+	URLFilterEnabled       bool    `json:"urlFilterEnabled"`
+	URLKeywords            string  `json:"urlKeywords,omitempty"`
+	URLIncludeEnabled      bool    `json:"urlIncludeEnabled"`
+	URLIncludeKeywords     string  `json:"urlIncludeKeywords,omitempty"`
+	AdFilterEnabled        *bool   `json:"adFilterEnabled,omitempty"`
+	VideoTypeFilterEnabled *bool   `json:"videoTypeFilterEnabled,omitempty"`
+	VideoTypes             *string `json:"videoTypes,omitempty"`
 }
 
 // AssignRefundRuleDTO 分配策略-退单维度规则(按分发轮次判断退单/异常打标), 按品类(shopCategoryId)维护, shop 域.
@@ -698,14 +702,16 @@ type SaveAssignApprovalRateRuleDTO struct {
 // AssignVideoUserRuleDTO 分配策略-指定用户的视频维度过滤规则(覆盖品类全局视频规则), 按(shopCategoryId,userId)维护, user 域.
 type AssignVideoUserRuleDTO struct {
 	BarryBaseDTO
-	ShopCategoryID     int64  `json:"shopCategoryId"`
-	UserID             int64  `json:"userId"`
-	Username           string `json:"username,omitempty"`
-	URLFilterEnabled   bool   `json:"urlFilterEnabled"`
-	URLKeywords        string `json:"urlKeywords,omitempty"`
-	URLIncludeEnabled  bool   `json:"urlIncludeEnabled"`
-	URLIncludeKeywords string `json:"urlIncludeKeywords,omitempty"`
-	AdFilterEnabled    bool   `json:"adFilterEnabled"`
+	ShopCategoryID         int64  `json:"shopCategoryId"`
+	UserID                 int64  `json:"userId"`
+	Username               string `json:"username,omitempty"`
+	URLFilterEnabled       bool   `json:"urlFilterEnabled"`
+	URLKeywords            string `json:"urlKeywords,omitempty"`
+	URLIncludeEnabled      bool   `json:"urlIncludeEnabled"`
+	URLIncludeKeywords     string `json:"urlIncludeKeywords,omitempty"`
+	AdFilterEnabled        bool   `json:"adFilterEnabled"`
+	VideoTypeFilterEnabled bool   `json:"videoTypeFilterEnabled"`
+	VideoTypes             string `json:"videoTypes"`
 }
 
 type AssignVideoUserRuleQueryDTO struct {
@@ -714,14 +720,16 @@ type AssignVideoUserRuleQueryDTO struct {
 }
 
 type SaveAssignVideoUserRuleDTO struct {
-	ID                 int    `json:"id,omitempty"`
-	ShopCategoryID     int64  `json:"shopCategoryId"`
-	UserID             int64  `json:"userId"`
-	URLFilterEnabled   bool   `json:"urlFilterEnabled"`
-	URLKeywords        string `json:"urlKeywords,omitempty"`
-	URLIncludeEnabled  bool   `json:"urlIncludeEnabled"`
-	URLIncludeKeywords string `json:"urlIncludeKeywords,omitempty"`
-	AdFilterEnabled    bool   `json:"adFilterEnabled"`
+	ID                     int     `json:"id,omitempty"`
+	ShopCategoryID         int64   `json:"shopCategoryId"`
+	UserID                 int64   `json:"userId"`
+	URLFilterEnabled       bool    `json:"urlFilterEnabled"`
+	URLKeywords            string  `json:"urlKeywords,omitempty"`
+	URLIncludeEnabled      bool    `json:"urlIncludeEnabled"`
+	URLIncludeKeywords     string  `json:"urlIncludeKeywords,omitempty"`
+	AdFilterEnabled        *bool   `json:"adFilterEnabled,omitempty"`
+	VideoTypeFilterEnabled *bool   `json:"videoTypeFilterEnabled,omitempty"`
+	VideoTypes             *string `json:"videoTypes,omitempty"`
 }
 
 type DeleteAssignVideoUserRuleDTO struct {

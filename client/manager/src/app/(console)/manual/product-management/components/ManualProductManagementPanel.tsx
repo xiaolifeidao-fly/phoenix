@@ -23,6 +23,7 @@ import { PointsRuleModal } from "./PointsRuleModal";
 import { applyScoreTiers, ScoreTierEditor, toScoreTierRows, type ScoreTierRow } from "./ScoreTierEditor";
 import { ManualProductScoreHistoryDrawer } from "./ManualProductScoreHistoryDrawer";
 import type { ColumnsType } from "antd/es/table";
+import { parseVideoTypes, VideoTypeSelect, videoLabel } from "@/components/VideoTypeSelect";
 import { WorkspaceDrawer } from "@/components/manager-shell/WorkspaceDrawer";
 import {
   activateManualProduct,
@@ -258,15 +259,10 @@ const formatWhitelistApprovalRange = (user: WhitelistUserRecord, globalDays: num
   return "-";
 };
 
-interface VideoUserStrategyRecord {
+interface VideoUserStrategyRecord extends VideoRuleFields {
   userId: string;
   username: string;
   name: string;
-  urlFilterEnabled: boolean;
-  urlKeywords: string;
-  urlIncludeEnabled: boolean;
-  urlIncludeKeywords: string;
-  adFilterEnabled: boolean;
 }
 
 interface UidSubmitRateUserStrategyRecord {
@@ -291,13 +287,17 @@ interface UidRuleState {
   minSampleNum: number;
 }
 
-interface VideoRuleState {
-  id?: number;
+interface VideoRuleFields {
   urlFilterEnabled: boolean;
   urlKeywords: string;
   urlIncludeEnabled: boolean;
   urlIncludeKeywords: string;
-  adFilterEnabled: boolean;
+  videoTypeFilterEnabled: boolean;
+  videoTypes: string;
+}
+
+interface VideoRuleState extends VideoRuleFields {
+  id?: number;
 }
 
 interface RefundRuleState {
@@ -337,13 +337,26 @@ const suggestedUidRule: UidRuleState = {
   minSampleNum: 5,
 };
 
-const emptyVideoRule: VideoRuleState = {
+const emptyVideoRule: VideoRuleFields = {
   urlFilterEnabled: false,
   urlKeywords: "",
   urlIncludeEnabled: false,
   urlIncludeKeywords: "",
-  adFilterEnabled: false,
+  videoTypeFilterEnabled: false,
+  videoTypes: "",
 };
+
+// 全局和用户规则共用相同的过滤项，关闭时保留选项，清空时提交空字符串。
+function videoRuleFields(rule: VideoRuleFields): VideoRuleFields {
+  return {
+    urlFilterEnabled: Boolean(rule.urlFilterEnabled),
+    urlKeywords: rule.urlKeywords || "",
+    urlIncludeEnabled: Boolean(rule.urlIncludeEnabled),
+    urlIncludeKeywords: rule.urlIncludeKeywords || "",
+    videoTypeFilterEnabled: Boolean(rule.videoTypeFilterEnabled),
+    videoTypes: rule.videoTypes || "",
+  };
+}
 
 const emptyRefundRule: RefundRuleState = {
   refundRoundThreshold: 0,
@@ -831,11 +844,7 @@ export function ManualProductManagementPanel() {
         setVideoRuleEnabled(Boolean(loadedVideoRule.enabled));
         setVideoRule({
           id: Number(loadedVideoRule.id || 0) || undefined,
-          urlFilterEnabled: Boolean(loadedVideoRule.urlFilterEnabled),
-          urlKeywords: loadedVideoRule.urlKeywords || "",
-          urlIncludeEnabled: Boolean(loadedVideoRule.urlIncludeEnabled),
-          urlIncludeKeywords: loadedVideoRule.urlIncludeKeywords || "",
-          adFilterEnabled: Boolean(loadedVideoRule.adFilterEnabled),
+          ...videoRuleFields(loadedVideoRule),
         });
       } else {
         setVideoRuleEnabled(false);
@@ -927,11 +936,7 @@ export function ManualProductManagementPanel() {
           userId: String(rule.userId),
           username: rule.username || "",
           name: rule.username || "",
-          urlFilterEnabled: Boolean(rule.urlFilterEnabled),
-          urlKeywords: rule.urlKeywords || "",
-          urlIncludeEnabled: Boolean(rule.urlIncludeEnabled),
-          urlIncludeKeywords: rule.urlIncludeKeywords || "",
-          adFilterEnabled: Boolean(rule.adFilterEnabled),
+          ...videoRuleFields(rule),
         })),
       );
     } catch (error) {
@@ -1244,21 +1249,13 @@ export function ManualProductManagementPanel() {
         id: videoRule.id,
         shopCategoryId: Number(shopCategoryId),
         enabled: videoRuleEnabled,
-        urlFilterEnabled: videoRule.urlFilterEnabled,
-        urlKeywords: videoRule.urlKeywords,
-        urlIncludeEnabled: videoRule.urlIncludeEnabled,
-        urlIncludeKeywords: videoRule.urlIncludeKeywords,
-        adFilterEnabled: videoRule.adFilterEnabled,
+        ...videoRuleFields(videoRule),
       });
       if (saved && typeof saved === "object") {
         setVideoRuleEnabled(saved.enabled ?? videoRuleEnabled);
         setVideoRule({
           id: Number(saved.id || 0) || videoRule.id,
-          urlFilterEnabled: Boolean(saved.urlFilterEnabled),
-          urlKeywords: saved.urlKeywords || "",
-          urlIncludeEnabled: Boolean(saved.urlIncludeEnabled),
-          urlIncludeKeywords: saved.urlIncludeKeywords || "",
-          adFilterEnabled: Boolean(saved.adFilterEnabled),
+          ...videoRuleFields(saved),
         });
       }
       setVideoRuleDirty(false);
@@ -1525,21 +1522,13 @@ export function ManualProductManagementPanel() {
           id: videoRule.id,
           shopCategoryId: Number(shopCategoryId),
           enabled,
-          urlFilterEnabled: videoRule.urlFilterEnabled,
-          urlKeywords: videoRule.urlKeywords,
-          urlIncludeEnabled: videoRule.urlIncludeEnabled,
-          urlIncludeKeywords: videoRule.urlIncludeKeywords,
-          adFilterEnabled: videoRule.adFilterEnabled,
+          ...videoRuleFields(videoRule),
         });
         if (saved) {
           setVideoRuleEnabled(Boolean(saved.enabled));
           setVideoRule({
             id: Number(saved.id || 0) || videoRule.id,
-            urlFilterEnabled: Boolean(saved.urlFilterEnabled),
-            urlKeywords: saved.urlKeywords || "",
-            urlIncludeEnabled: Boolean(saved.urlIncludeEnabled),
-            urlIncludeKeywords: saved.urlIncludeKeywords || "",
-            adFilterEnabled: Boolean(saved.adFilterEnabled),
+            ...videoRuleFields(saved),
           });
         }
       } else {
@@ -1930,25 +1919,12 @@ export function ManualProductManagementPanel() {
       message.error("缺少品类信息，无法分配");
       return;
     }
-    const record: VideoUserStrategyRecord = {
-      userId: String(selected.userId),
-      username: selected.username,
-      name: selected.name,
-      urlFilterEnabled: true,
-      urlKeywords: "",
-      urlIncludeEnabled: false,
-      urlIncludeKeywords: "",
-      adFilterEnabled: true,
-    };
     try {
       await saveVideoUserRule({
         shopCategoryId: Number(shopCategoryId),
         userId: Number(selected.userId),
-        urlFilterEnabled: record.urlFilterEnabled,
-        urlKeywords: record.urlKeywords,
-        urlIncludeEnabled: record.urlIncludeEnabled,
-        urlIncludeKeywords: record.urlIncludeKeywords,
-        adFilterEnabled: record.adFilterEnabled,
+        ...emptyVideoRule,
+        urlFilterEnabled: true,
       });
       await loadVideoUserStrategies(strategyProduct);
       setSelectedVideoAppUserId(undefined);
@@ -1995,17 +1971,14 @@ export function ManualProductManagementPanel() {
     }
     const target = editingVideoUserStrategy;
     try {
-      await saveVideoUserRule({
+      const saved = await saveVideoUserRule({
         shopCategoryId: Number(shopCategoryId),
         userId: Number(target.userId),
-        urlFilterEnabled: target.urlFilterEnabled,
-        urlKeywords: target.urlKeywords,
-        urlIncludeEnabled: target.urlIncludeEnabled,
-        urlIncludeKeywords: target.urlIncludeKeywords,
-        adFilterEnabled: target.adFilterEnabled,
+        ...videoRuleFields(target),
       });
+      const updated = saved ? { ...target, ...videoRuleFields(saved) } : target;
       setVideoUserStrategies((current) =>
-        current.map((item) => (item.userId === target.userId ? target : item)),
+        current.map((item) => (item.userId === target.userId ? updated : item)),
       );
       setVideoUserStrategyModalOpen(false);
       setEditingVideoUserStrategy(null);
@@ -3664,9 +3637,9 @@ export function ManualProductManagementPanel() {
                 <div style={strategyStyles.cardHead}>
                   <div style={{ flex: 1 }}>
                     <div style={strategyStyles.cardTitle}>视频维度过滤 · 任务策略</div>
-                    <div style={strategyStyles.cardDesc}>按候选任务（视频）自身属性逐条过滤。在 Init 建池阶段执行，不进热点请求。</div>
+                    <div style={strategyStyles.cardDesc}>初始化订单队列时，按视频链接和视频类型过滤候选任务。</div>
                   </div>
-                  <span style={{ ...strategyStyles.phase, ...strategyStyles.phaseWarm }}>Init · 1分钟后生效</span>
+                  <span style={{ ...strategyStyles.phase, ...strategyStyles.phaseWarm }}>开关 1 分钟 · 全局规则 5 分钟内刷新</span>
                   <Switch
                     checked={videoRuleEnabled}
                     loading={updatingDimensionSwitches.has("video")}
@@ -3732,17 +3705,7 @@ export function ManualProductManagementPanel() {
 	                      />
 	                    </div>
 	                  </div>
-	                  <div style={strategyStyles.criteriaRow}>
-	                    <Switch
-	                      checked={videoRule.adFilterEnabled}
-	                      onChange={(checked) => updateVideoRule({ adFilterEnabled: checked })}
-	                    />
-	                    <div style={{ flex: 1 }}>
-	                      <div style={strategyStyles.criteriaName}>是否包含小广告</div>
-                      <div style={strategyStyles.criteriaDesc}>检测到视频内含小广告（贴片 / 浮层 / 口播广告）则拦截</div>
-                    </div>
-                    <Tag color="red">命中拦截</Tag>
-                  </div>
+                  <VideoTypeFilter rule={videoRule} onChange={updateVideoRule} />
 
                   <div style={strategyStyles.divider} />
 
@@ -4172,16 +4135,7 @@ export function ManualProductManagementPanel() {
                 />
               </div>
             </div>
-            <div style={strategyStyles.criteriaRow}>
-              <Switch
-                checked={editingVideoUserStrategy.adFilterEnabled}
-                onChange={(checked) => updateEditingVideoUserStrategy({ adFilterEnabled: checked })}
-              />
-              <div style={{ flex: 1 }}>
-                <div style={strategyStyles.criteriaName}>是否包含小广告</div>
-                <div style={strategyStyles.criteriaDesc}>检测到视频内含小广告（贴片 / 浮层 / 口播广告）则拦截</div>
-              </div>
-            </div>
+            <VideoTypeFilter rule={editingVideoUserStrategy} onChange={updateEditingVideoUserStrategy} />
           </Space>
         ) : null}
       </WorkspaceDrawer>
@@ -4264,6 +4218,41 @@ function formatAgainJudgeType(value?: string) {
   return value || "-";
 }
 
+function VideoTypeFilter({ rule, onChange }: {
+  rule: VideoRuleFields;
+  onChange: (patch: Partial<VideoRuleFields>) => void;
+}) {
+  return (
+    <div style={strategyStyles.criteriaRow}>
+      <Switch
+        aria-label="视频类型过滤"
+        checked={rule.videoTypeFilterEnabled}
+        onChange={(checked) => onChange({ videoTypeFilterEnabled: checked })}
+      />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={strategyStyles.criteriaName}>
+          视频类型过滤 <code style={strategyStyles.operator}>video_type</code>
+        </div>
+        <div style={strategyStyles.criteriaDesc}>命中任一所选类型的订单不入队。可多选或输入类型编号，留空时不按类型过滤。</div>
+        <VideoTypeSelect
+          value={parseVideoTypes(rule.videoTypes)}
+          disabled={!rule.videoTypeFilterEnabled}
+          style={{ marginTop: 8, width: "100%", maxWidth: 360 }}
+          onChange={(codes) => {
+            const videoTypes = codes.join(",");
+            if (videoTypes.length > 1024) {
+              message.warning("视频类型编号总长度不能超过 1024 个字符，请减少所选类型");
+              return;
+            }
+            onChange({ videoTypes });
+          }}
+        />
+      </div>
+      <Tag color="red">命中拦截</Tag>
+    </div>
+  );
+}
+
 function formatVideoUserStrategySummary(record: VideoUserStrategyRecord) {
   const items: string[] = [];
   if (record.urlFilterEnabled) {
@@ -4272,8 +4261,9 @@ function formatVideoUserStrategySummary(record: VideoUserStrategyRecord) {
   if (record.urlIncludeEnabled) {
     items.push(record.urlIncludeKeywords.trim() ? `只接url含 ${record.urlIncludeKeywords}` : "只接过滤");
   }
-  if (record.adFilterEnabled) {
-    items.push("小广告拦截");
+  if (record.videoTypeFilterEnabled) {
+    const labels = parseVideoTypes(record.videoTypes).map(videoLabel);
+    if (labels.length) items.push(`拦截视频类型 ${labels.join("、")}`);
   }
   return items.length > 0 ? items.join(" · ") : "无拦截项";
 }

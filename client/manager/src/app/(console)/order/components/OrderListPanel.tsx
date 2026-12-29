@@ -14,6 +14,7 @@ import {
 } from "@ant-design/icons";
 import { Button, DatePicker, Empty, Input, Progress, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
 import { message } from "@/utils/notify";
+import { VideoTypeSelect } from "@/components/VideoTypeSelect";
 import { dateRangePresets } from "@/utils/date-range-presets";
 import type { ColumnsType } from "antd/es/table";
 import {
@@ -22,7 +23,7 @@ import {
   type OrderListQuery,
   type OrderRecord,
 } from "../api/order.api";
-import { buildVideoQuery, VideoFilterFields, videoMetadataColumn, type VideoFilters } from "./OrderVideoMetadata";
+import { buildVideoQuery, AdFilterField, adStatusColumn, VideoTypeTag, type VideoFilters } from "./OrderVideoMetadata";
 import { fetchProductCategories, type ShopCategoryRecord } from "../../product/api/product.api";
 
 const { RangePicker } = DatePicker;
@@ -171,13 +172,14 @@ export function OrderListPanel() {
         key: "orderInfo",
         children: [
           {
-            title: "订单",
+            title: "订单 / 视频类型",
             key: "order",
             width: 172,
             fixed: "left",
             render: (_, record) => (
               <div className="order-record-cell">
                 <Text strong className="order-record-cell__order-number">订单 #{record.id}</Text>
+                <VideoTypeTag value={record.videoType} />
                 <Tooltip title={record.orderHash || "无订单哈希"}>
                   <Text className="order-record-cell__meta" ellipsis>哈希：{record.orderHash || "-"}</Text>
                 </Tooltip>
@@ -212,7 +214,7 @@ export function OrderListPanel() {
               </Tag>
             ),
           },
-          videoMetadataColumn,
+          adStatusColumn,
           {
             title: "订单数量",
             key: "quantity",
@@ -470,6 +472,11 @@ export function OrderListPanel() {
                 onChange={(event) => setFilters((current) => ({ ...current, channel: event.target.value }))}
                 onPressEnter={handleSearch}
               />
+              <VideoTypeSelect
+                single
+                value={filters.anchorType}
+                onChange={(anchorType) => setFilters((current) => ({ ...current, anchorType }))}
+              />
               <RangePicker
                 className="order-query-range"
                 showTime
@@ -481,7 +488,7 @@ export function OrderListPanel() {
 
             {advancedOpen && (
               <div className="order-query-fields order-query-fields--advanced">
-                <VideoFilterFields
+                <AdFilterField
                   value={filters}
                   onChange={(patch) => setFilters((current) => ({ ...current, ...patch }))}
                 />

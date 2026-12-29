@@ -9,6 +9,8 @@ import {
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { message } from "@/utils/notify";
+import { EndpointSummary } from "./EndpointSummary";
+import { failureNames } from "./endpoint-stats";
 import {
   dyIpApi, pauseReasons, proxyGroups, type ProxyGroup, type InstanceConfig,
   type InstanceView, type Overview, type ProxyView,
@@ -23,15 +25,6 @@ const groupUsage: Record<ProxyGroup, string> = {
 function groupTag(group: ProxyGroup) {
   return <Tooltip title={groupUsage[group]}><Tag color={group === "DY喜欢列表" ? "purple" : group === "DY当前值" ? "blue" : "default"}>{group}</Tag></Tooltip>;
 }
-
-const failureNames: Record<string, string> = {
-  gateway_network: "网关连接失败", gateway_request: "网关请求构造失败", gateway_response: "网关响应异常",
-  gateway_http: "网关 HTTP 错误", relay_error: "中继失败", relay_timeout: "中继超时",
-  upstream_timeout: "上游超时", upstream_error: "上游请求失败", upstream_body_error: "上游响应读取失败",
-  response_too_large: "响应过大", proxy_auth: "代理认证失败（407）", transport: "其他传输错误",
-  refused: "连接被拒绝", reset: "连接被重置", closed: "连接提前关闭", dns: "DNS 解析失败",
-  tls: "TLS 握手或证书异常", other: "其他失败",
-};
 
 const RETENTION_DAYS = 3;
 const statsCalendar = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
@@ -306,6 +299,10 @@ export default function DyIpPage() {
             ))}
             {unclassified > 0 && <Tag>未分类 {unclassified.toLocaleString()}</Tag>}
           </Space>
+        )}
+
+        {group === "DY当前值" && overview?.date === date.format("YYYY-MM-DD") && (
+          <EndpointSummary key={overview.date} day={overview.day} date={overview.date} label={dayLabel} />
         )}
 
         {!group && totals?.groups && (

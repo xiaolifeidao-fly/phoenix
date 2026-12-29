@@ -82,3 +82,36 @@ func TestSaveAssignConfigCarriesAllowAssignTime(t *testing.T) {
 		t.Fatalf("saved assign config payload has allowAssignTime = %#v, want %q", decoded["allowAssignTime"], payload.AllowAssignTime)
 	}
 }
+
+func TestVideoRuleSavePreservesOmittedAndClearedFields(t *testing.T) {
+	// 旧页面保存时不应覆盖类型配置，新页面清空选择时要显式传 false 和空串。
+	for _, raw := range []string{
+		`{"adFilterEnabled":true}`,
+		`{"videoTypeFilterEnabled":true,"videoTypes":"2,13017"}`,
+		`{"videoTypeFilterEnabled":false,"videoTypes":""}`,
+	} {
+		for _, req := range []any{&SaveAssignVideoRuleDTO{}, &SaveAssignVideoUserRuleDTO{}} {
+			if err := json.Unmarshal([]byte(raw), req); err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := json.Marshal(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var want, got map[string]any
+			if err := json.Unmarshal([]byte(raw), &want); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(encoded, &got); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"adFilterEnabled", "videoTypeFilterEnabled", "videoTypes"} {
+				v, present := got[key]
+				w, expected := want[key]
+				if v != w || present != expected {
+					t.Errorf("%T failed to preserve %q for %s: %s", req, key, raw, encoded)
+				}
+			}
+		}
+	}
+}

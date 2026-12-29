@@ -41,11 +41,12 @@ import {
   Typography,
 } from "antd";
 import { message } from "@/utils/notify";
+import { VideoTypeSelect, videoLabel } from "@/components/VideoTypeSelect";
 import { dateRangePresets } from "@/utils/date-range-presets";
 import type { ColumnsType } from "antd/es/table";
 import type { TableRowSelection } from "antd/es/table/interface";
 import { ORDER_STATUS_OPTIONS, type OrderRecord } from "../api/order.api";
-import { adLabels, videoLabel, buildVideoQuery, VideoFilterFields, videoMetadataColumn, type VideoFilters } from "./OrderVideoMetadata";
+import { adLabels, buildVideoQuery, AdFilterField, adStatusColumn, VideoTypeTag, type VideoFilters } from "./OrderVideoMetadata";
 import { useOrderManagement } from "../hooks/useOrderManagement";
 import { OrderAmountDetailDrawer } from "./OrderAmountDetailDrawer";
 import { OrderBkModal } from "./OrderBkModal";
@@ -375,7 +376,7 @@ export function OrderManagementPanel() {
       );
     }
     if (af.adFlag) push("adFlag", `是否广告：${adLabels[af.adFlag]}`, { adFlag: undefined });
-    if (af.anchorType != null) push("anchorType", `视频标签：${videoLabel(af.anchorType)}`, { anchorType: undefined });
+    if (af.anchorType != null) push("anchorType", `视频类型：${videoLabel(af.anchorType)}`, { anchorType: undefined });
     if (af.abnormalOnly) push("abnormalOnly", "仅异常订单", { abnormalOnly: false });
     if (af.emptyBusinessIdOnly) push("emptyBusinessIdOnly", "仅空链接", { emptyBusinessIdOnly: false });
     if (af.businessId.trim()) push("businessId", `下单链接：${af.businessId.trim()}`, { businessId: "" });
@@ -413,19 +414,22 @@ export function OrderManagementPanel() {
 
   const columns: ColumnsType<OrderRecord> = [
     {
-      title: "订单 / 业务信息",
+      title: "订单 / 视频类型 / 业务信息",
       key: "order",
       width: 268,
       fixed: "left",
       render: (_, record) => (
         <div className="order-record-cell">
-          <Text
-            strong
-            className="order-record-cell__primary order-record-cell__id"
-            copyable={{ text: String(record.id), tooltips: ["复制订单 ID", "已复制"] }}
-          >
-            #{record.id}
-          </Text>
+          <Space size={8} wrap>
+            <Text
+              strong
+              className="order-record-cell__primary order-record-cell__id"
+              copyable={{ text: String(record.id), tooltips: ["复制订单 ID", "已复制"] }}
+            >
+              #{record.id}
+            </Text>
+            <VideoTypeTag value={record.videoType} />
+          </Space>
           <BusinessIdLine value={record.businessId} />
           <Tooltip title={record.businessKey || "无视频 ID"}>
             <Text
@@ -491,7 +495,7 @@ export function OrderManagementPanel() {
         </div>
       ),
     },
-    videoMetadataColumn,
+    adStatusColumn,
     {
       title: "订单数量",
       key: "num",
@@ -994,6 +998,13 @@ export function OrderManagementPanel() {
                   onPressEnter={handleSearch}
                 />
               </Field>
+              <Field label="视频类型">
+                <VideoTypeSelect
+                  single
+                  value={filters.anchorType}
+                  onChange={(anchorType) => setFilters((current) => ({ ...current, anchorType }))}
+                />
+              </Field>
               <Field label="下单时间">
                 <RangePicker
                   className="order-query-range"
@@ -1007,7 +1018,7 @@ export function OrderManagementPanel() {
 
             {advancedOpen && (
               <div className="order-query-fields order-query-fields--advanced">
-                <VideoFilterFields
+                <AdFilterField
                   value={filters}
                   onChange={(patch) => setFilters((current) => ({ ...current, ...patch }))}
                 />

@@ -226,7 +226,9 @@ export class VideoUserRuleRecord {
 
   urlIncludeKeywords = "";
 
-  adFilterEnabled = false;
+  videoTypeFilterEnabled = false;
+
+  videoTypes = "";
 }
 
 export class AssignUidRuleRecord {
@@ -288,7 +290,9 @@ export class AssignVideoRuleRecord {
 
   urlIncludeKeywords = "";
 
-  adFilterEnabled = false;
+  videoTypeFilterEnabled = false;
+
+  videoTypes = "";
 }
 
 export class AssignRefundRuleRecord {
@@ -358,7 +362,8 @@ export interface AssignVideoRulePayload {
   urlKeywords?: string;
   urlIncludeEnabled: boolean;
   urlIncludeKeywords?: string;
-  adFilterEnabled: boolean;
+  videoTypeFilterEnabled: boolean;
+  videoTypes: string;
 }
 
 export interface VideoUserRulePayload {
@@ -369,7 +374,8 @@ export interface VideoUserRulePayload {
   urlKeywords?: string;
   urlIncludeEnabled: boolean;
   urlIncludeKeywords?: string;
-  adFilterEnabled: boolean;
+  videoTypeFilterEnabled: boolean;
+  videoTypes: string;
 }
 
 export interface AssignRefundRulePayload {

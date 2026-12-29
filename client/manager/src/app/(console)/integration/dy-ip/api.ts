@@ -15,7 +15,13 @@ export interface PoolStatus {
   active: number; valid: number; suspect: number; target: number; leader: string; demand: number;
   use_min: number; use_max: number; use_avg: number; instances: number;
 }
+export interface EndpointStats {
+  requests: number;
+  success: number;
+  failures: Record<string, number>;
+}
 export interface DayStats {
+  endpoints?: Record<string, EndpointStats>;
   acquire: number; miss: number; fetch_calls: number; fetch_err: number; fetched: number; admitted: number;
   expired: number; suspect: number; evicted: number; reinstated: number; report_fail: number;
   business_requests?: number; business_success?: number;
