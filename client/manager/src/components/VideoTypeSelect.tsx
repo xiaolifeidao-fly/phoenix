@@ -1,29 +1,47 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
-import { Select } from "antd";
+import { useEffect, useState, type CSSProperties } from "react";
+import { Button, Select } from "antd";
+import { instance, unwrapApiResponse, type ApiResponse } from "@/utils/axios";
 
-// 抖音 anchor_info.type，存为 shop_property 的 video_type。与链接类型 type 和广告标识 is_ads 独立。
-const videoTypes: Record<number, string> = {
-  2: "地点/门店",
-  3: "购物/同款",
-  4: "小程序",
-  11: "影视",
-  15: "应用关联",
-  10024: "预约/留资",
-  10025: "咨询",
-  13002: "短剧",
-  13010: "本地生活",
-  13017: "游戏",
-  13046: "预告",
-  13095: "好物清单",
-};
+type VideoTypeOption = { value: number; label: string };
+export type VideoTypeLabels = ReadonlyMap<number, string>;
+export type VideoTypes = ReturnType<typeof useVideoTypes>;
+
+// 每个页面只加载一份，供下拉、策略摘要和整张订单表共用。
+export function useVideoTypes(active = true) {
+  const [labels, setLabels] = useState<VideoTypeLabels>(new Map());
+  const [status, setStatus] = useState<"ready" | "loading" | "failed">("ready");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setStatus("loading");
+    instance.get<ApiResponse<VideoTypeOption[]>>("/video-types", { signal })
+      .then(({ data }) => {
+        if (signal.aborted) return;
+        const options = unwrapApiResponse(data);
+        if (!Array.isArray(options) || !options.length) throw new Error("视频类型列表为空");
+        setLabels(new Map(options.map(({ value, label }) => [value, label])));
+        setStatus("ready");
+      })
+      .catch(() => {
+        if (!signal.aborted) setStatus("failed");
+      });
+    return () => controller.abort();
+  }, [active, attempt]);
+
+  return { labels, status, retry: () => setAttempt((n) => n + 1) };
+}
 
 type VideoTypeQuery = number | "missing";
 
-export function videoLabel(value: VideoTypeQuery | null) {
+export function videoLabel(value: VideoTypeQuery | null, labels: VideoTypeLabels) {
   if (value == null || value === "missing") return "未返回类型";
-  return videoTypes[value] ? `${videoTypes[value]} (${value})` : `类型 ${value}`;
+  const name = labels.get(value);
+  return name ? `${name} (${value})` : `类型 ${value}`;
 }
 
 function parseCode(text: string) {
@@ -36,10 +54,7 @@ export function parseVideoTypes(value: string) {
     .filter((code): code is number => code !== undefined);
 }
 
-const knownCodes = Object.keys(videoTypes).map(Number);
-const missingOption = { value: "missing" as const, label: videoLabel("missing") };
-
-type VideoTypeSelectProps = {
+type VideoTypeSelectProps = { types: VideoTypes } & ({
   single?: false;
   value: number[];
   onChange: (codes: number[]) => void;
@@ -49,21 +64,32 @@ type VideoTypeSelectProps = {
   single: true;
   value?: VideoTypeQuery;
   onChange: (code: VideoTypeQuery | undefined) => void;
-};
+});
 
 export function VideoTypeSelect(props: VideoTypeSelectProps) {
+  const { labels, status, retry } = props.types;
   const [search, setSearch] = useState("");
   const custom = parseCode(search.trim());
   // 始终保留已选的自定义编号，搜索下一个编号时仍能正确回显。
-  const codes = new Set(knownCodes);
+  const codes = new Set(labels.keys());
   if (props.single) {
     if (typeof props.value === "number") codes.add(props.value);
   } else {
     props.value.forEach((code) => codes.add(code));
   }
   if (custom !== undefined) codes.add(custom);
-  const options = Array.from(codes, (value) => ({ value, label: videoLabel(value) }));
+  const options = Array.from(codes, (value) => ({ value, label: videoLabel(value, labels) }));
   const common = {
+    loading: status === "loading",
+    status: status === "failed" ? "warning" as const : undefined,
+    popupRender: status === "failed" ? (menu: React.ReactNode) => (
+      <>
+        <Button block type="link" size="small" onMouseDown={(event) => event.preventDefault()} onClick={retry}>
+          视频类型加载失败，点击重试
+        </Button>
+        {menu}
+      </>
+    ) : undefined,
     allowClear: true,
     showSearch: true,
     optionFilterProp: "label",
@@ -83,7 +109,7 @@ export function VideoTypeSelect(props: VideoTypeSelectProps) {
         aria-label="视频类型"
         placeholder="全部视频类型"
         value={props.value}
-        options={[...options, missingOption]}
+        options={[...options, { value: "missing", label: videoLabel("missing", labels) }]}
         onChange={props.onChange}
       />
     );

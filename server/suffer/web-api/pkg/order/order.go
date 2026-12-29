@@ -39,6 +39,7 @@ func (h *OrderHandler) RegisterHandler(engine *gin.RouterGroup) {
 	engine.POST("/order-bk-records", h.createOrderBkRecord)
 	engine.PUT("/order-bk-records/:id", h.updateOrderBkRecord)
 	engine.DELETE("/order-bk-records/:id", h.deleteOrderBkRecord)
+	engine.GET("/video-types", h.listVideoTypes)
 	engine.GET("/order-records", h.listOrderRecords)
 	engine.GET("/order-records/:id", h.getOrderRecordByID)
 	engine.POST("/order-records", h.createOrderRecord)

@@ -14,7 +14,7 @@ import {
 } from "@ant-design/icons";
 import { Button, DatePicker, Empty, Input, Progress, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
 import { message } from "@/utils/notify";
-import { VideoTypeSelect } from "@/components/VideoTypeSelect";
+import { useVideoTypes, VideoTypeSelect } from "@/components/VideoTypeSelect";
 import { dateRangePresets } from "@/utils/date-range-presets";
 import type { ColumnsType } from "antd/es/table";
 import {
@@ -75,6 +75,7 @@ const emptyFilters: Filters = {
 };
 
 export function OrderListPanel() {
+  const videoTypes = useVideoTypes();
   const [categories, setCategories] = useState<ShopCategoryRecord[]>([]);
   const [categoriesLoading, setCategoriesLoading] = useState(false);
   const [categorySearch, setCategorySearch] = useState("");
@@ -179,7 +180,7 @@ export function OrderListPanel() {
             render: (_, record) => (
               <div className="order-record-cell">
                 <Text strong className="order-record-cell__order-number">订单 #{record.id}</Text>
-                <VideoTypeTag value={record.videoType} />
+                <VideoTypeTag value={record.videoType} labels={videoTypes.labels} />
                 <Tooltip title={record.orderHash || "无订单哈希"}>
                   <Text className="order-record-cell__meta" ellipsis>哈希：{record.orderHash || "-"}</Text>
                 </Tooltip>
@@ -354,7 +355,7 @@ export function OrderListPanel() {
         ],
       },
     ],
-    [],
+    [videoTypes.labels],
   );
 
   const handleSearch = () => {
@@ -474,6 +475,7 @@ export function OrderListPanel() {
               />
               <VideoTypeSelect
                 single
+                types={videoTypes}
                 value={filters.anchorType}
                 onChange={(anchorType) => setFilters((current) => ({ ...current, anchorType }))}
               />

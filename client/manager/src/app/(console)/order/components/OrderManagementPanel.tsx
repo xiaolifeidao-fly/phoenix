@@ -41,7 +41,7 @@ import {
   Typography,
 } from "antd";
 import { message } from "@/utils/notify";
-import { VideoTypeSelect, videoLabel } from "@/components/VideoTypeSelect";
+import { useVideoTypes, VideoTypeSelect, videoLabel } from "@/components/VideoTypeSelect";
 import { dateRangePresets } from "@/utils/date-range-presets";
 import type { ColumnsType } from "antd/es/table";
 import type { TableRowSelection } from "antd/es/table/interface";
@@ -141,6 +141,7 @@ interface FilterChip {
 }
 
 export function OrderManagementPanel() {
+  const videoTypes = useVideoTypes();
   const {
     orders,
     total,
@@ -376,7 +377,7 @@ export function OrderManagementPanel() {
       );
     }
     if (af.adFlag) push("adFlag", `是否广告：${adLabels[af.adFlag]}`, { adFlag: undefined });
-    if (af.anchorType != null) push("anchorType", `视频类型：${videoLabel(af.anchorType)}`, { anchorType: undefined });
+    if (af.anchorType != null) push("anchorType", `视频类型：${videoLabel(af.anchorType, videoTypes.labels)}`, { anchorType: undefined });
     if (af.abnormalOnly) push("abnormalOnly", "仅异常订单", { abnormalOnly: false });
     if (af.emptyBusinessIdOnly) push("emptyBusinessIdOnly", "仅空链接", { emptyBusinessIdOnly: false });
     if (af.businessId.trim()) push("businessId", `下单链接：${af.businessId.trim()}`, { businessId: "" });
@@ -388,7 +389,7 @@ export function OrderManagementPanel() {
     pushRangeChip(chips, af, am, "上量率", "growthRateMin", "growthRateMax", "%");
     pushRangeChip(chips, af, am, "分发轮次", "assignFinishTimesMin", "assignFinishTimesMax", "");
     return chips;
-  }, [applied]);
+  }, [applied, videoTypes.labels]);
 
   const handleChipClose = (chip: FilterChip) => {
     const next = chip.clear();
@@ -428,7 +429,7 @@ export function OrderManagementPanel() {
             >
               #{record.id}
             </Text>
-            <VideoTypeTag value={record.videoType} />
+            <VideoTypeTag value={record.videoType} labels={videoTypes.labels} />
           </Space>
           <BusinessIdLine value={record.businessId} />
           <Tooltip title={record.businessKey || "无视频 ID"}>
@@ -1001,6 +1002,7 @@ export function OrderManagementPanel() {
               <Field label="视频类型">
                 <VideoTypeSelect
                   single
+                  types={videoTypes}
                   value={filters.anchorType}
                   onChange={(anchorType) => setFilters((current) => ({ ...current, anchorType }))}
                 />

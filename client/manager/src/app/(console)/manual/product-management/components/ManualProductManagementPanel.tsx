@@ -23,7 +23,7 @@ import { PointsRuleModal } from "./PointsRuleModal";
 import { applyScoreTiers, ScoreTierEditor, toScoreTierRows, type ScoreTierRow } from "./ScoreTierEditor";
 import { ManualProductScoreHistoryDrawer } from "./ManualProductScoreHistoryDrawer";
 import type { ColumnsType } from "antd/es/table";
-import { parseVideoTypes, VideoTypeSelect, videoLabel } from "@/components/VideoTypeSelect";
+import { parseVideoTypes, useVideoTypes, VideoTypeSelect, videoLabel, type VideoTypes, type VideoTypeLabels } from "@/components/VideoTypeSelect";
 import { WorkspaceDrawer } from "@/components/manager-shell/WorkspaceDrawer";
 import {
   activateManualProduct,
@@ -418,6 +418,7 @@ export function ManualProductManagementPanel() {
   const [strategyDrawerOpen, setStrategyDrawerOpen] = useState(false);
   const [strategyProduct, setStrategyProduct] = useState<ManualProductRecord | null>(null);
   const [strategyTab, setStrategyTab] = useState<"user" | "uid" | "approvalRate" | "video" | "refund">("user");
+  const videoTypes = useVideoTypes(strategyDrawerOpen && strategyTab === "video");
   const [strategyDirty, setStrategyDirty] = useState(false);
   const [userWhitelistEnabled, setUserWhitelistEnabled] = useState(false);
   const [whitelistGlobalApprovalRate, setWhitelistGlobalApprovalRate] = useState(0);
@@ -3705,7 +3706,7 @@ export function ManualProductManagementPanel() {
 	                      />
 	                    </div>
 	                  </div>
-                  <VideoTypeFilter rule={videoRule} onChange={updateVideoRule} />
+                  <VideoTypeFilter types={videoTypes} rule={videoRule} onChange={updateVideoRule} />
 
                   <div style={strategyStyles.divider} />
 
@@ -3730,7 +3731,7 @@ export function ManualProductManagementPanel() {
                                 <Text type="secondary">{user.userId}</Text>
                               </Space>
                             </td>
-                            <td style={strategyStyles.td}>{formatVideoUserStrategySummary(user)}</td>
+                            <td style={strategyStyles.td}>{formatVideoUserStrategySummary(user, videoTypes.labels)}</td>
                             <td style={strategyStyles.td}>
                               <Space size={4}>
                                 <Button type="link" size="small" onClick={() => openVideoUserStrategyModal(user)}>
@@ -4135,7 +4136,7 @@ export function ManualProductManagementPanel() {
                 />
               </div>
             </div>
-            <VideoTypeFilter rule={editingVideoUserStrategy} onChange={updateEditingVideoUserStrategy} />
+            <VideoTypeFilter types={videoTypes} rule={editingVideoUserStrategy} onChange={updateEditingVideoUserStrategy} />
           </Space>
         ) : null}
       </WorkspaceDrawer>
@@ -4218,7 +4219,8 @@ function formatAgainJudgeType(value?: string) {
   return value || "-";
 }
 
-function VideoTypeFilter({ rule, onChange }: {
+function VideoTypeFilter({ types, rule, onChange }: {
+  types: VideoTypes;
   rule: VideoRuleFields;
   onChange: (patch: Partial<VideoRuleFields>) => void;
 }) {
@@ -4235,6 +4237,7 @@ function VideoTypeFilter({ rule, onChange }: {
         </div>
         <div style={strategyStyles.criteriaDesc}>命中任一所选类型的订单不入队。可多选或输入类型编号，留空时不按类型过滤。</div>
         <VideoTypeSelect
+          types={types}
           value={parseVideoTypes(rule.videoTypes)}
           disabled={!rule.videoTypeFilterEnabled}
           style={{ marginTop: 8, width: "100%", maxWidth: 360 }}
@@ -4253,7 +4256,7 @@ function VideoTypeFilter({ rule, onChange }: {
   );
 }
 
-function formatVideoUserStrategySummary(record: VideoUserStrategyRecord) {
+function formatVideoUserStrategySummary(record: VideoUserStrategyRecord, typeLabels: VideoTypeLabels) {
   const items: string[] = [];
   if (record.urlFilterEnabled) {
     items.push(record.urlKeywords.trim() ? `url含 ${record.urlKeywords} 拦截` : "url过滤");
@@ -4262,7 +4265,7 @@ function formatVideoUserStrategySummary(record: VideoUserStrategyRecord) {
     items.push(record.urlIncludeKeywords.trim() ? `只接url含 ${record.urlIncludeKeywords}` : "只接过滤");
   }
   if (record.videoTypeFilterEnabled) {
-    const labels = parseVideoTypes(record.videoTypes).map(videoLabel);
+    const labels = parseVideoTypes(record.videoTypes).map((code) => videoLabel(code, typeLabels));
     if (labels.length) items.push(`拦截视频类型 ${labels.join("、")}`);
   }
   return items.length > 0 ? items.join(" · ") : "无拦截项";

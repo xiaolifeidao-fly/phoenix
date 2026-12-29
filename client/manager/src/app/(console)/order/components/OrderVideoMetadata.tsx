@@ -1,6 +1,6 @@
 "use client";
 
-import { videoLabel } from "@/components/VideoTypeSelect";
+import { videoLabel, type VideoTypeLabels } from "@/components/VideoTypeSelect";
 import { Select, Tag, Tooltip } from "antd";
 import type { ColumnType } from "antd/es/table";
 import type { OrderRecord } from "../api/order.api";
@@ -44,11 +44,12 @@ export function AdFilterField({ value, onChange }: {
   );
 }
 
-export function VideoTypeTag({ value }: { value: OrderRecord["videoType"] }) {
-  if (value == null) return <span className="order-record-cell__meta">{videoLabel(null)}</span>;
+export function VideoTypeTag({ value, labels }: { value: OrderRecord["videoType"]; labels: VideoTypeLabels }) {
+  const text = videoLabel(value, labels);
+  if (value == null) return <span className="order-record-cell__meta">{text}</span>;
   return (
     <Tag color="cyan" style={{ width: "fit-content", marginInlineEnd: 0, fontWeight: 600 }}>
-      {videoLabel(value)}
+      {text}
     </Tag>
   );
 }
