@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	orderService "suffer/service/order"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -51,5 +52,23 @@ func TestListVideoTypes(t *testing.T) {
 	}
 	if labels[2] != "地点/门店" || labels[13017] != "游戏" {
 		t.Errorf("unexpected video type labels: %v", labels)
+	}
+}
+
+func TestVideoTypeDistributionRejectsEightDays(t *testing.T) {
+	engine := gin.New()
+	(&OrderHandler{orderService: &orderService.OrderService{}}).RegisterHandler(engine.Group(""))
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/order-video-type-distribution?startDate=2026-12-01&endDate=2026-12-08", nil)
+	engine.ServeHTTP(w, req)
+	var response struct {
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusOK || response.Success || !strings.Contains(response.Error, "7 天") {
+		t.Fatalf("unexpected response: %s", w.Body.String())
 	}
 }

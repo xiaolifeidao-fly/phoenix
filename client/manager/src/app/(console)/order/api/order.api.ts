@@ -136,6 +136,23 @@ export async function fetchOrders(query: OrderListQuery) {
   return getPage(OrderRecord, "/order-records", query);
 }
 
+export interface VideoTypeDistribution {
+  videoType: number | null;
+  orderCount: number;
+  totalNum: number;
+}
+
+export async function fetchVideoTypeDistribution(
+  params: { startDate: string; endDate: string; shopCategoryIds?: string },
+  signal: AbortSignal,
+) {
+  const response = await instance.get<ApiResponse<VideoTypeDistribution[]>>(
+    "/order-video-type-distribution",
+    { params, signal, timeout: 30_000 },
+  );
+  return unwrapApiResponse(response.data);
+}
+
 export async function fetchOrderAmountDetails(orderId: number) {
   return getPage(OrderAmountDetail, `/order-records/${orderId}/amount-details`, {
     pageIndex: 1,

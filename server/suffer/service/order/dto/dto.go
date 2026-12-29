@@ -159,6 +159,18 @@ type OrderRecordQueryDTO struct {
 	AssignFinishTimesMax *int `form:"assignFinishTimesMax"`
 }
 
+type VideoTypeDistributionQueryDTO struct {
+	StartDate       string `form:"startDate"`
+	EndDate         string `form:"endDate"`
+	ShopCategoryIDs string `form:"shopCategoryIds"`
+}
+
+type VideoTypeDistributionDTO struct {
+	VideoType  *int  `json:"videoType"`
+	OrderCount int64 `json:"orderCount"`
+	TotalNum   int64 `json:"totalNum"`
+}
+
 // MarkOrderExceptionDTO 订单异常打标请求，reason 为空时由 kakrolot 生成默认原因
 type MarkOrderExceptionDTO struct {
 	Reason string `json:"reason"`

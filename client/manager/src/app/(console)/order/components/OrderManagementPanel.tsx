@@ -52,6 +52,7 @@ import { OrderAmountDetailDrawer } from "./OrderAmountDetailDrawer";
 import { OrderBkModal } from "./OrderBkModal";
 import { OrderExceptionModal } from "./OrderExceptionModal";
 import { OrderManualDetailModal } from "./OrderManualDetailModal";
+import { VideoTypeDistributionButton } from "./VideoTypeDistributionButton";
 import {
   OrderMetricFilterFields,
   buildMetricQuery,
@@ -925,7 +926,11 @@ export function OrderManagementPanel() {
                   共 <b className="order-num">{total.toLocaleString("zh-CN")}</b> 条
                 </span>
               </div>
-              <Space size={4}>
+              <Space wrap size={4}>
+                <VideoTypeDistributionButton
+                  labels={videoTypes.labels}
+                  categoryIds={allCategories ? [] : selectedCategoryIds}
+                />
                 <Tooltip title="刷新数据">
                   <Button
                     type="text"

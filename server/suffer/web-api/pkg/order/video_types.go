@@ -2,6 +2,7 @@ package order
 
 import (
 	commonRouter "common/middleware/routers"
+	orderDTO "suffer/service/order/dto"
 
 	"github.com/gin-gonic/gin"
 )
@@ -30,4 +31,14 @@ var videoTypes = []videoTypeOption{
 
 func (h *OrderHandler) listVideoTypes(c *gin.Context) {
 	commonRouter.ToJson(c, videoTypes, nil)
+}
+
+func (h *OrderHandler) listVideoTypeDistribution(c *gin.Context) {
+	var query orderDTO.VideoTypeDistributionQueryDTO
+	if c.ShouldBindQuery(&query) != nil {
+		commonRouter.ToError(c, "参数错误")
+		return
+	}
+	rows, err := h.orderService.ListVideoTypeDistribution(c.Request.Context(), query)
+	commonRouter.ToJson(c, rows, err)
 }

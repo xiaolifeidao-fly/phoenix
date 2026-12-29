@@ -533,6 +533,7 @@ select {
 /* --- 查询区标题栏 --- */
 .order-query-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--manager-space-3);
@@ -542,6 +543,7 @@ select {
 
 .order-query-header__title {
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
   gap: var(--manager-space-2);
