@@ -1,17 +1,22 @@
 import { useState } from "react";
-import { Button, Card, Col, Drawer, Row, Segmented, Space, Statistic, Table, Tag, Tooltip, Typography } from "antd";
-import { InfoCircleOutlined } from "@ant-design/icons";
+import { Button, Card, Col, Drawer, Grid, Row, Segmented, Space, Statistic, Table, Tag, Tooltip, Typography } from "antd";
+import { InfoCircleOutlined, RightOutlined } from "@ant-design/icons";
 import type { DayStats } from "./api";
 import { endpointRows, failureRows, percent, responseErrorCount, videoFallback, videoWeb } from "./endpoint-stats";
+import { VideoFailures } from "./VideoFailures";
+import styles from "./video-failures.module.css";
 
 type SummaryProps = { day: DayStats; date: string; label: string };
 type Mode = "all" | "web" | "api";
 const format = (n: number) => n.toLocaleString("zh-CN");
+const category = (type: string) => <Tag color={type === "响应异常" ? "red" : type === "请求失败" ? "orange" : "default"}>{type}</Tag>;
 const scope = "按北京时间统计使用本组代理的实际业务请求。多次查询和降级分别计数，短链多次跳转只计一次，本地解析和缓存命中不计。";
 
 export function EndpointSummary({ day, date, label }: SummaryProps) {
+  const compact = Grid.useBreakpoint().xs;
   const [path, setPath] = useState("");
   const [mode, setMode] = useState<Mode>("all");
+  const [showVideos, setShowVideos] = useState(false);
   const rows = endpointRows(day.endpoints);
   const total = rows.reduce((sum, row) => sum + row.requests, 0);
   const missing = (day.business_requests ?? 0) - total;
@@ -30,7 +35,7 @@ export function EndpointSummary({ day, date, label }: SummaryProps) {
           style={{ fontVariantNumeric: "tabular-nums" }}
           onRow={(row) => ({ onClick: () => open(row.path), style: { cursor: "pointer" } })}
           columns={[
-            { title: "接口", fixed: "left", width: 232, render: (_, row) => (
+            { title: "接口", fixed: compact ? false : "left", width: compact ? 176 : 232, render: (_, row) => (
               <div>
                 <Button type="link" size="small" style={{ padding: 0, fontWeight: 600 }}
                   onClick={(e) => { e.stopPropagation(); open(row.path); }}>{row.name}</Button>
@@ -49,7 +54,8 @@ export function EndpointSummary({ day, date, label }: SummaryProps) {
           ]} />
       )}
       {total > 0 && missing > 0 && <Typography.Text type="secondary" style={{ display: "block", marginTop: 8 }}>另有 {format(missing)} 次请求未记录接口，未计入此表。</Typography.Text>}
-      <Drawer title={selected?.name} width="min(660px, 100vw)" open={!!selected} onClose={() => setPath("")}>
+      <Drawer title={selected?.name} width="min(660px, 100vw)" open={!!selected} push={false}
+        onClose={() => { setShowVideos(false); setPath(""); }}>
         <Space direction="vertical" size={20} style={{ width: "100%", fontVariantNumeric: "tabular-nums" }}>
           <Typography.Text type="secondary">{date} · {path}</Typography.Text>
           {path === videoWeb && (
@@ -70,17 +76,27 @@ export function EndpointSummary({ day, date, label }: SummaryProps) {
             </Space>
           )}
           <Table rowKey="code" size="small" pagination={false} dataSource={stats ? failureRows(stats) : []}
-            scroll={{ x: 440 }} locale={{ emptyText: stats?.requests ? "所有请求均成功" : "该方式暂无请求" }}
+            scroll={{ x: compact ? 300 : 480 }} locale={{ emptyText: stats?.requests ? "所有请求均成功" : "该方式暂无请求" }}
             columns={[
-              { title: "分类", width: 94, render: (_, row) => (
-                <Tag color={row.type === "响应异常" ? "red" : row.type === "请求失败" ? "orange" : "default"}>{row.type}</Tag>
-              ) },
-              { title: "原因", render: (_, row) => <Tooltip title={row.code}>{row.name}</Tooltip> },
-              { title: "次数", align: "right", dataIndex: "count", render: format, width: 90 },
-              { title: "占失败比例", align: "right", width: 104, render: (_, row) => percent(row.count, failed) },
+              { title: "分类", responsive: ["sm"], width: 94, render: (_, row) => category(row.type) },
+              { title: "原因", render: (_, row) => <>
+                {compact && <div>{category(row.type)}</div>}
+                {row.code === "NO_VIDEO_DETAIL" ? (
+                  <Tooltip title="查看最近 10 条视频 ID 和完整响应">
+                    <button type="button" className={styles.trigger} onClick={() => setShowVideos(true)}
+                      aria-haspopup="dialog">{row.name}<RightOutlined /></button>
+                  </Tooltip>
+                ) : <Tooltip title={row.code}>{row.name}</Tooltip>}
+              </> },
+              { title: "次数", align: "right", dataIndex: "count", render: format, width: compact ? 64 : 90 },
+              { title: compact ? "占比" : "占失败比例", align: "right", width: compact ? 76 : 104, render: (_, row) => percent(row.count, failed) },
             ]} />
           <Typography.Text type="secondary">{scope}</Typography.Text>
         </Space>
+        <Drawer title="视频详情缺失或无效" open={showVideos && !!selected} onClose={() => setShowVideos(false)}
+          width="min(1024px, 100vw)" destroyOnHidden styles={{ body: { padding: 0 } }}>
+          <VideoFailures date={date} path={path} mode={mode} />
+        </Drawer>
       </Drawer>
     </Card>
   );

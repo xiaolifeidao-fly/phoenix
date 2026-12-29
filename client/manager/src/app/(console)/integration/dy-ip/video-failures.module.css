@@ -1,0 +1,249 @@
+.trigger,
+.row {
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  color: var(--manager-text);
+  text-align: left;
+}
+
+.trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--manager-space-1);
+  padding: 0;
+  margin-block: calc(-1 * var(--manager-space-2));
+  min-height: 40px;
+  color: var(--manager-primary-deep);
+  font-weight: 500;
+}
+
+.trigger:hover,
+.trigger:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.trigger:active {
+  color: var(--manager-primary-strong);
+}
+
+.panel,
+.sidebar,
+.viewer {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.panel {
+  height: 100%;
+  min-height: 360px;
+  font-variant-numeric: tabular-nums;
+}
+
+.toolbar,
+.tools,
+.id,
+.meta {
+  display: flex;
+  align-items: center;
+  gap: var(--manager-space-2);
+}
+
+.toolbar {
+  color: var(--manager-text-soft);
+  justify-content: space-between;
+  padding: var(--manager-space-3) var(--manager-space-6);
+  border-bottom: 1px solid var(--manager-border);
+  margin-bottom: var(--manager-space-4);
+}
+
+.content {
+  display: grid;
+  grid-template-columns: 30% minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  padding: 0 var(--manager-space-6) var(--manager-space-6);
+  gap: var(--manager-space-5);
+}
+
+.panel :global(.ant-empty) {
+  margin: auto;
+  padding: var(--manager-space-6);
+}
+
+.notice {
+  padding: var(--manager-space-4) var(--manager-space-6);
+}
+
+.filter {
+  min-height: 44px;
+  align-items: center;
+}
+
+.list,
+.response {
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--manager-border);
+  border-radius: var(--manager-radius-md);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  gap: var(--manager-space-1);
+  padding: var(--manager-space-3);
+  min-height: 60px;
+  border-bottom: 1px solid var(--manager-border-soft);
+}
+
+.row:last-child {
+  border-bottom: none;
+}
+
+.row:hover {
+  background: var(--manager-hover);
+}
+
+.row:focus-visible {
+  outline-offset: -2px;
+}
+
+.row[aria-pressed="true"],
+.row:active {
+  background: var(--manager-primary-50);
+  color: var(--manager-primary-deep);
+  box-shadow: inset 3px 0 var(--manager-primary);
+}
+
+.video,
+.id :global(.ant-typography) {
+  font-family: var(--manager-mono);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.subtitle,
+.meta {
+  color: var(--manager-text-soft);
+  font-size: 12px;
+}
+
+.subtitle {
+  grid-column: 1;
+}
+
+.arrow {
+  grid-column: 2;
+  grid-row: 1 / 3;
+}
+
+.id {
+  font-size: 14px;
+}
+
+.id > span:first-child {
+  flex-shrink: 0;
+}
+
+.id :global(.ant-typography),
+.id :global(.ant-typography) strong {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  font-size: 16px;
+}
+
+.meta {
+  flex-wrap: wrap;
+  gap: var(--manager-space-1) var(--manager-space-3);
+}
+
+.tools {
+  margin-block: var(--manager-space-4) var(--manager-space-2);
+  min-height: 40px;
+}
+
+.copy {
+  margin-left: auto;
+}
+
+.copy :global(.ant-typography-copy),
+.id :global(.ant-typography-copy) {
+  flex-shrink: 0;
+  min-width: 40px;
+  min-height: 40px;
+  color: var(--manager-primary-deep);
+}
+
+.response {
+  flex: 1;
+  margin: 0;
+  padding: var(--manager-space-4);
+  background: var(--manager-neutral-50);
+  color: var(--manager-text);
+  font: 13px/1.7 var(--manager-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 840px) {
+  .content {
+    grid-template-columns: minmax(224px, 34%) minmax(0, 1fr);
+    gap: var(--manager-space-3);
+    padding-inline: var(--manager-space-4);
+  }
+}
+
+@media (max-width: 680px) {
+  .toolbar {
+    margin-bottom: 0;
+    padding: var(--manager-space-2) var(--manager-space-4);
+    font-size: 12px;
+  }
+
+  .content {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(240px, 1fr);
+    padding-bottom: var(--manager-space-4);
+  }
+
+  .list {
+    max-height: 23dvh;
+  }
+
+  .row,
+  .response {
+    padding: var(--manager-space-2) var(--manager-space-3);
+  }
+
+  .id :global(.ant-typography) {
+    font-size: 14px;
+  }
+
+  .meta {
+    display: grid;
+    grid-template-columns: auto 1fr;
+  }
+
+  .meta span:nth-child(2) {
+    grid-row: 2;
+  }
+
+  .tools {
+    margin-block: var(--manager-space-2);
+  }
+
+  .toolbar :global(.ant-btn),
+  .trigger,
+  .copy :global(.ant-typography-copy),
+  .id :global(.ant-typography-copy) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

@@ -20,6 +20,14 @@ export interface EndpointStats {
   success: number;
   failures: Record<string, number>;
 }
+export interface VideoFailure {
+  id: string;
+  video_id: string;
+  endpoint: string;
+  occurred_at: number;
+  http_status: number;
+  body_bytes: number;
+}
 export interface DayStats {
   endpoints?: Record<string, EndpointStats>;
   acquire: number; miss: number; fetch_calls: number; fetch_err: number; fetched: number; admitted: number;
@@ -42,8 +50,8 @@ export interface ProxyView {
 }
 
 const base = "/integration/dy-ip";
-async function get<T>(path: string, params?: object) {
-  const { data } = await instance.get<ApiResponse<T>>(base + path, { params });
+async function get<T>(path: string, params?: object, signal?: AbortSignal) {
+  const { data } = await instance.get<ApiResponse<T>>(base + path, { params, signal });
   return unwrapApiResponse(data);
 }
 async function post<T>(path: string, body: object) {
@@ -53,6 +61,8 @@ async function post<T>(path: string, body: object) {
 
 export const dyIpApi = {
   overview: (date: string) => get<Overview>("/overview", { date }),
+  videoFailures: (signal: AbortSignal) => get<{ items: VideoFailure[] }>("/video-failures", undefined, signal),
+  videoResponse: (id: string, signal: AbortSignal) => get<{ id: string; response: string }>("/video-failures", { id }, signal),
   proxies: () => get<ProxyView[]>("/proxies"),
   instances: () => get<InstanceList>("/instances"),
   setGrouping: (enabled: boolean) => post<{ grouping_enabled: boolean }>("/instances/save?action=set_grouping", { enabled }),

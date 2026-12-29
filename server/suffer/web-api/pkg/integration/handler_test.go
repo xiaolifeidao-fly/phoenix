@@ -139,7 +139,7 @@ func TestDYManagementRoutes(t *testing.T) {
 	t.Setenv("BLADE_DY_INTEGRATION_TOKEN", "service-token")
 	router := dyBatchTestRouter(55)
 	for _, route := range []string{
-		"GET dy-ip/overview?date=2026-12-03", "GET dy-ip/proxies", "GET dy-ip/instances",
+		"GET dy-ip/overview?date=2026-12-03", "GET dy-ip/video-failures", "GET dy-ip/proxies", "GET dy-ip/instances",
 		"POST dy-ip/instances/save", "POST dy-ip/instances/save?action=set_grouping", "POST dy-ip/instances/delete", "POST dy-ip/instances/resume",
 		"GET dy-device/overview", "GET dy-device/records?kind=session&page=2&size=20",
 		"GET dy-device/dead?kind=webdev", "GET dy-device/inventory?source=dy_session&limit=20&offset=40",
@@ -167,6 +167,41 @@ func TestDYManagementRoutes(t *testing.T) {
 		} else if result.Data != method+" /blade-dy/internal/integration/"+path {
 			t.Errorf("%s: unexpected upstream request: %s", route, rec.Body)
 		}
+	}
+}
+
+func TestDYVideoFailureResponse(t *testing.T) {
+	const id = "0123456789abcdef0123456789abcdef"
+	const path = "/integration/dy-ip/video-failures?id=" + id
+	const body = "  {\n  \"aweme_detail\": null, \"log_id\": 9007199254740993123, \"extra\": \"原文<&>\"\n}\n"
+	logs := dyTestSetup(t, "true")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.RequestURI != "/blade-dy/internal"+path {
+			t.Errorf("unexpected video failure request: %s %s", r.Method, r.RequestURI)
+		}
+		if r.Header.Get("X-Blade-Token") != "service-token" || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+			t.Error("expected only the configured service credential")
+		}
+		fmt.Fprintf(w, `{"code":0,"data":{"id":%q,"response":%q}}`, id, body)
+	}))
+	defer upstream.Close()
+	t.Setenv("BLADE_DY_INTERNAL_URL", upstream.URL)
+	t.Setenv("BLADE_DY_INTEGRATION_TOKEN", "service-token")
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, path+"&token=browser-token", nil)
+	req.Header.Set("X-Blade-Token", "forged-token")
+	req.Header.Set("Authorization", "Bearer browser-token")
+	req.Header.Set("Cookie", "session=private")
+	dyBatchTestRouter(55).ServeHTTP(rec, req)
+	var result struct {
+		Success bool
+		Data    struct{ ID, Response string }
+	}
+	if json.Unmarshal(rec.Body.Bytes(), &result) != nil || !result.Success || result.Data.ID != id || result.Data.Response != body {
+		t.Fatal("video failure response text or record ID changed")
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" || strings.Contains(logs.String(), "9007199254740993123") {
+		t.Fatal("video failure details should not be cached or logged")
 	}
 }
 

@@ -50,7 +50,7 @@ var bladeClient = &http.Client{
 
 func (Handler) RegisterHandler(group *gin.RouterGroup) {
 	for _, route := range []struct{ method, path string }{
-		{"GET", "overview"}, {"GET", "proxies"}, {"GET", "ips"}, {"GET", "instances"},
+		{"GET", "overview"}, {"GET", "video-failures"}, {"GET", "proxies"}, {"GET", "ips"}, {"GET", "instances"},
 		{"POST", "instances/save"}, {"POST", "instances/delete"}, {"POST", "instances/resume"},
 	} {
 		group.Handle(route.method, "/integration/dy-ip/"+route.path, forward("/internal/integration/dy-ip/"+route.path))

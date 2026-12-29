@@ -1,4 +1,4 @@
-import type { DayStats, EndpointStats } from "./api";
+import type { DayStats, EndpointStats, VideoFailure } from "./api";
 
 export const failureNames: Record<string, string> = {
   gateway_network: "网关连接失败", gateway_request: "网关请求构造失败", gateway_response: "网关响应异常",
@@ -23,6 +23,42 @@ const names: Record<string, string> = {
   "/douyin/user/convert": "分享链接转换",
   "/douyin/user/convert_uid": "用户 UID 查询",
 };
+
+const beijingTime = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
+
+export function failureTime(ms: number) {
+  return beijingTime.format(ms);
+}
+
+export function failureSource(path: string) {
+  return path === videoFallback ? "降级 API" : path === videoWeb ? "Web 分享页" : names[path] ?? path;
+}
+
+export function matchesVideoFailure(item: VideoFailure, date: string, path: string, mode: "all" | "web" | "api") {
+  if (!failureTime(item.occurred_at).startsWith(date)) return false;
+  if (path !== videoWeb) return item.endpoint === path;
+  return (mode !== "api" && item.endpoint === videoWeb) || (mode !== "web" && item.endpoint === videoFallback);
+}
+
+// Format only JSON whitespace. Numeric tokens, duplicate keys and escaped strings
+// must survive exactly as received, including IDs beyond Number.MAX_SAFE_INTEGER.
+export function formatVideoResponse(raw: string) {
+  if (raw.length > 256 * 1024) return raw;
+  let depth = 0;
+  const newline = () => "\n" + "  ".repeat(Math.min(32, depth));
+  return raw.replace(/"(?:[^"\\]|\\.)*"|\{\s*\}|\[\s*\]|\s+|[{}[\],:]/g, token => {
+    switch (token) {
+      case "{": case "[": depth++; return token + newline();
+      case "}": case "]": depth--; return newline() + token;
+      case ",": return "," + newline();
+      case ":": return ": ";
+      default: return token.trim();
+    }
+  });
+}
 
 const responseErrors: Record<string, string> = {
   EMPTY_BODY: "响应内容为空", NO_ROUTER_DATA: "页面缺少 _ROUTER_DATA",

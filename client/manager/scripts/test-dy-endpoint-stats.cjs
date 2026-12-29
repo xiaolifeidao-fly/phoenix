@@ -43,3 +43,36 @@ test("old summaries have no breakdown and a fallback-only day exposes the public
   assert.equal(row.errors, 0);
   assert.equal(percent(row.success, row.requests), "0.00%");
 });
+
+test("missing video detail stays a response error and matches the selected Beijing date and route", () => {
+  const { failureTime, matchesVideoFailure, failureSource, videoWeb, videoFallback } = stats;
+  const [reason] = failureRows({ requests: 1238, success: 0, failures: { NO_VIDEO_DETAIL: 1238 } });
+  assert.deepEqual(reason, { code: "NO_VIDEO_DETAIL", name: "视频详情缺失或无效", type: "响应异常", count: 1238 });
+  const date = "2027-01-01";
+  const sample = { endpoint: videoFallback, occurred_at: Date.parse("2026-12-31T16:00:00Z") };
+  assert.equal(failureTime(sample.occurred_at), "2027-01-01 00:00:00");
+  assert.equal(failureSource(videoFallback), "降级 API");
+  assert.ok(matchesVideoFailure(sample, date, videoWeb, "all"));
+  assert.ok(matchesVideoFailure(sample, date, videoWeb, "api"));
+  assert.ok(!matchesVideoFailure(sample, date, videoWeb, "web"));
+  assert.ok(!matchesVideoFailure(sample, date, "/dy/video/getByApi", "all"));
+  assert.ok(!matchesVideoFailure(sample, "2026-12-31", videoWeb, "all"));
+  assert.ok(matchesVideoFailure({ ...sample, endpoint: "/dy/user/get" }, date, "/dy/user/get", "all"));
+});
+
+test("response display preserves long numbers, duplicate keys, escaped text and large raw bodies", () => {
+  const { formatVideoResponse } = stats;
+  const raw = String.raw` {"id":9876543210123456789, "id":1.0e+11, "detail":[null,"a, \"{b}  c\n",{},[]]} `;
+  assert.equal(formatVideoResponse(raw), String.raw`{
+  "id": 9876543210123456789,
+  "id": 1.0e+11,
+  "detail": [
+    null,
+    "a, \"{b}  c\n",
+    {},
+    []
+  ]
+}`);
+  const big = JSON.stringify({ extra: "x".repeat(300000) });
+  assert.equal(formatVideoResponse(big), big);
+});

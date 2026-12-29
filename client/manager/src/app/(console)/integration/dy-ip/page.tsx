@@ -3,7 +3,7 @@
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert, Button, Card, Col, DatePicker, Empty, Form, Input, InputNumber, Modal, Popconfirm, Row,
+  Alert, Button, Card, Col, DatePicker, Empty, Form, Grid, Input, InputNumber, Modal, Popconfirm, Row,
   Segmented, Select, Space, Statistic, Switch, Table, Tabs, Tag, Tooltip, Typography,
 } from "antd";
 import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
@@ -144,6 +144,7 @@ function InstanceModal({ editing, initialGroup, availableGroups, defaultEndpoint
 
 export default function DyIpPage() {
   const active = usePathname() === "/integration/dy-ip";
+  const compact = Grid.useBreakpoint().xs;
   const [group, setGroup] = useState<ProxyGroup | "">("");
   const [selectedDate, setDate] = useState<Dayjs | null>(null);
   const today = dayjs(statsCalendar.format(new Date()));
@@ -212,7 +213,7 @@ export default function DyIpPage() {
   const dayLabel = isToday ? "今日" : date.format("M月D日");
 
   return (
-    <Card title="DY 代理 IP 管理" extra={<Space wrap>
+    <Card title={compact ? null : "DY 代理 IP 管理"} size={compact ? "small" : "default"} extra={<Space wrap>
       <DatePicker value={date} aria-label="统计日期（北京时间，近 3 天）" allowClear={false} showNow={false}
         onChange={(d) => { if (d) setDate(d.isSame(today, "day") ? null : d); }}
         disabledDate={(d) => d.isAfter(today, "day") || d.isBefore(today.subtract(RETENTION_DAYS - 1, "day"), "day")}
@@ -236,8 +237,13 @@ export default function DyIpPage() {
           })}
         </Space>
         <Space wrap>
-          <Segmented<ProxyGroup | ""> aria-label="代理分组" value={group} onChange={setGroup}
-            options={[{ value: "", label: "全部分组" }, ...availableOptions]} disabled={!totals?.groups} />
+          {compact ? (
+            <Select<ProxyGroup | ""> aria-label="代理分组" value={group} onChange={setGroup} style={{ minWidth: 160 }}
+              options={[{ value: "", label: "全部分组" }, ...availableOptions]} disabled={!totals?.groups} />
+          ) : (
+            <Segmented<ProxyGroup | ""> aria-label="代理分组" value={group} onChange={setGroup}
+              options={[{ value: "", label: "全部分组" }, ...availableOptions]} disabled={!totals?.groups} />
+          )}
           <Typography.Text type="secondary">{group ? (grouping ? "" : "开启分组后适用业务为") + groupUsage[group] : "按分组查看实时库存和所选日期的统计"}</Typography.Text>
         </Space>
         {totals && typeof grouping !== "boolean" && <Alert type="warning" showIcon message="当前服务版本暂不支持分组开关，请先升级 blade-dy。" />}

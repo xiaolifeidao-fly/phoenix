@@ -8,6 +8,7 @@ INSERT INTO resource_new (
 SELECT 1, NOW(), NOW(), t.name, t.code, 0, 'RESOURCE', t.url, '', '', '', '', '', 0
 FROM (
   SELECT 'DY 代理池概览' AS name, 'dyIntegrationIpOverview' AS code, '/integration/dy-ip/overview' AS url
+  UNION ALL SELECT 'DY 视频详情异常记录', 'dyIntegrationIpVideoFailures', '/integration/dy-ip/video-failures'
   UNION ALL SELECT 'DY 当前代理池', 'dyIntegrationIpProxies', '/integration/dy-ip/proxies'
   UNION ALL SELECT 'DY 代理历史兼容接口', 'dyIntegrationIpHistory', '/integration/dy-ip/ips'
   UNION ALL SELECT 'DY 代理实例列表', 'dyIntegrationIpInstances', '/integration/dy-ip/instances'
@@ -41,6 +42,7 @@ SELECT 1, NOW(), NOW(), 1, r.id
 FROM resource_new r
 WHERE r.resource_url IN (
   '/integration/dy-ip/overview',
+  '/integration/dy-ip/video-failures',
   '/integration/dy-ip/proxies',
   '/integration/dy-ip/ips',
   '/integration/dy-ip/instances',

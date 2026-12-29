@@ -105,7 +105,8 @@ export function ManagerShell({ children }: ManagerShellProps) {
 
   useEffect(() => {
     setAuthUser(getAuthUser());
-    setCollapsed(window.localStorage.getItem(COLLAPSE_STORAGE_KEY) === "1");
+    const saved = window.localStorage.getItem(COLLAPSE_STORAGE_KEY);
+    setCollapsed(saved === "1" || (saved === null && window.matchMedia("(max-width: 575px)").matches));
   }, []);
 
   // 路由变化时同步展开态（折叠状态下不展开）
