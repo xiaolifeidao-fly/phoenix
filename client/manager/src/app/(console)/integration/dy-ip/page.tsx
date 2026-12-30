@@ -10,6 +10,7 @@ import { PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { message } from "@/utils/notify";
 import { EndpointSummary } from "./EndpointSummary";
+import { InstanceAdmissions } from "./InstanceAdmissions";
 import { failureNames } from "./endpoint-stats";
 import { availabilityText, recentStats, unusedExpiry } from "./pool-stats";
 import {
@@ -354,6 +355,9 @@ export default function DyIpPage() {
                   render: (_, { unused }) => unused.count === "—" ? "—" : `${unused.count.toLocaleString()} / ${unused.rate}` },
               ] },
             ]} />
+        )}
+        {overview?.date === selectedDay && (
+          <InstanceAdmissions instances={overview.instances ?? []} label={dayLabel} />
         )}
         <Card size="small" title={`${dayLabel}每小时分配次数`}>
           {overview ? <HourlyBars data={overview.hourly} /> : <Empty />}

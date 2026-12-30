@@ -3,7 +3,12 @@ import { instance, unwrapApiResponse, type ApiResponse } from "@/utils/axios";
 export const proxyGroups = ["DEFAULT", "DY当前值", "DY喜欢列表"] as const;
 export type ProxyGroup = (typeof proxyGroups)[number];
 
-export interface InstanceStats { name: string; calls: number; fetched: number; errors: number; rate_limited?: number; last_error: string }
+export interface InstanceStats {
+  name: string; calls: number; fetched: number; errors: number; rate_limited?: number; last_error: string;
+  admission?: {
+    tracked: number; admitted: number; renewed: number; duplicate: number; other_group: number; short_ttl: number;
+  };
+}
 export interface InstanceConfig {
   group: ProxyGroup;
   name: string; api: string; akey?: string; endpoint: string; interval_sec: number; count: number;

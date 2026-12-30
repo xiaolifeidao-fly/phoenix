@@ -1,5 +1,16 @@
-import type { DayStats, PoolStatus, ProxyView } from "./api";
+import type { DayStats, InstanceStats, PoolStatus, ProxyView } from "./api";
 import { percent } from "./endpoint-stats";
+
+export function admissionRow({ name, fetched, admission }: InstanceStats) {
+  // During rollout, some fetches have no per-instance admission result.
+  const measured = admission?.tracked ? admission : undefined;
+  return {
+    name, fetched, ...measured,
+    untracked: fetched - (measured?.tracked ?? 0),
+    notAdmitted: measured && measured.tracked - measured.admitted,
+    rate: measured ? percent(measured.admitted, measured.tracked) : "—",
+  };
+}
 
 export function recentStats(pool?: PoolStatus) {
   const count = pool?.comparable_60s;
