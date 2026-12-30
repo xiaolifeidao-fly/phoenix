@@ -4,6 +4,7 @@ export function watchReview<T extends { status: string }>(
   submit: () => Promise<T>,
   onUpdate: (value: T) => void,
   onError: (message: string) => void,
+  isEmptyResult?: (value: T) => boolean,
 ) {
   const controller = new AbortController();
   const { signal } = controller;
@@ -32,7 +33,7 @@ export function watchReview<T extends { status: string }>(
         data = await query(signal);
       }
       if (signal.aborted) return;
-      if (data.status === "NOT_STARTED" && (start || hasReview)) {
+      if (data.status === "NOT_STARTED" && (start || hasReview) && !isEmptyResult?.(data)) {
         throw new Error("暂未查到已发起的复审，请重新查询");
       }
       hasReview = data.status !== "NOT_STARTED";

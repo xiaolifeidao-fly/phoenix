@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"suffer/service/barry"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -61,6 +62,47 @@ func TestManualUIDReviewRoutes(t *testing.T) {
 			}
 			if tc.target == "/details" && !strings.Contains(body, `"videoId":"009007199254740995"`) {
 				t.Fatal("manual review details must preserve video ID as a string")
+			}
+		})
+	}
+}
+
+func TestManualUIDReviewBeforeSnapshot(t *testing.T) {
+	for _, tc := range []struct{ method, status, message string }{
+		{"POST", "QUEUED", ""},
+		{"GET", "RUNNING", "正在准备复审明细"},
+		{"GET", "NOT_STARTED", "该日没有已提交的做单记录"},
+		{"GET", "FAILED", "生成复审快照失败"},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			path, body, target := manualReviewQuery, "", "/manual/uid-review"
+			if tc.method == "POST" {
+				path, body, target = "/start", `{`+manualReviewKey+`}`, target+"/start"
+			}
+			var calls atomic.Int32
+			engine := manualUIDReviewEngine(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if r.Method != tc.method || r.URL.Path != target {
+					t.Error("unexpected upstream request before the snapshot is ready")
+				}
+				_, _ = w.Write([]byte(`{"code":"0","data":{` + manualReviewKey + `,"status":"` + tc.status + `","total":0,"processed":0,"message":"` + tc.message + `"}}`))
+			})
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, httptest.NewRequest(tc.method, manualReviewPath+path, strings.NewReader(body)))
+			var reply struct {
+				Success bool
+				Data    struct {
+					Status, Message  string
+					Total, Processed *int
+				}
+			}
+			if err := json.Unmarshal(recorder.Body.Bytes(), &reply); err != nil {
+				t.Fatal(err)
+			}
+			data := reply.Data
+			if calls.Load() != 1 || !reply.Success || data.Status != tc.status || data.Message != tc.message ||
+				data.Total == nil || *data.Total != 0 || data.Processed == nil || *data.Processed != 0 {
+				t.Fatalf("expected one upstream request and unchanged %s response with zero counts", tc.status)
 			}
 		})
 	}
@@ -193,6 +235,11 @@ func TestManualUIDReviewBatchRangeAndScope(t *testing.T) {
 		wantCount      int
 	}{
 		{"existing", `{"code":"0","data":[` + first + `,` + last + `,{"userId":"7","uid":"001","date":"2024-02-29","status":"NOT_STARTED"}]}`, 2},
+		{"before snapshot", `{"code":"0","data":[` + first + `,
+			{"userId":"8","uid":"private-uid","date":"2024-02-28","status":"QUEUED","total":0},
+			{"userId":"8","uid":"private-uid","date":"2024-02-29","status":"RUNNING","total":0},
+			{"userId":"8","uid":"private-uid","date":"2024-03-01","status":"FAILED","total":0}
+		]}`, 4},
 		{"empty", `{"code":"0","data":[]}`, 0},
 		{"crossed", `{"code":"0","data":[` + first + `,{"userId":"7","uid":"private-uid","date":"2024-02-29","status":"RUNNING"}]}`, -1},
 		{"outside range", `{"code":"0","data":[{"userId":"7","uid":"001","date":"2024-03-02","status":"RUNNING"}]}`, -1},

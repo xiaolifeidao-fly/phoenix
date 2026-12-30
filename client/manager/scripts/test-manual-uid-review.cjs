@@ -73,6 +73,55 @@ test("opening only checks the selected day and UID, explicit double clicks creat
   session.close();
 });
 
+test("queued and preparing reviews poll without details until the worker has a snapshot", async () => {
+  const view = setup(
+    summary("NOT_STARTED"), { ...summary("QUEUED"), total: 0 }, { ...summary("RUNNING"), total: 0 },
+    { ...summary("RUNNING"), total: 12 }, { ...summary("COMPLETED"), total: 12 },
+  );
+  const session = view.open();
+  await flush();
+  await session.start();
+  for (let i = 0; i < 3; i++) {
+    assert.equal(view.timers.size, 1);
+    await view.tick();
+  }
+  assert.deepEqual(view.updates, ["NOT_STARTED", "QUEUED", "RUNNING", "RUNNING", "COMPLETED"]);
+  assert.deepEqual(view.calls.map(([method]) => method), ["GET", "POST", "GET", "GET", "GET"]);
+  assert.equal(view.timers.size, 0);
+  assert.deepEqual(view.errors, []);
+  session.close();
+});
+
+test("an empty snapshot releases the day only for a new explicit confirmation", async () => {
+  const empty = { ...summary("NOT_STARTED"), total: 0, message: "该日没有已提交的任务" };
+  const view = setup(summary("QUEUED"), empty, summary("QUEUED"));
+  const session = view.open();
+  await flush();
+  await view.tick();
+  await view.tick();
+  assert.deepEqual(view.updates, ["QUEUED", "NOT_STARTED"]);
+  assert.equal(view.timers.size, 0);
+  assert.deepEqual(view.calls.map(([method]) => method), ["GET", "GET"]);
+  await session.start();
+  assert.deepEqual(view.calls.map(([method]) => method), ["GET", "GET", "POST"]);
+  assert.deepEqual(view.errors, []);
+  session.close();
+});
+
+test("a failed snapshot or missing review without a reason cannot re-enable submission", async () => {
+  for (const [state, message] of [["FAILED", "快照生成失败"], ["NOT_STARTED", ""]]) {
+    const view = setup(summary("RUNNING"), { ...summary(state), total: 0, message });
+    const session = view.open();
+    await flush();
+    await view.tick();
+    await session.start();
+    assert.deepEqual(view.calls.map(([method]) => method), ["GET", "GET"]);
+    assert.equal(view.timers.size, 0);
+    assert.equal(view.errors.length, state === "FAILED" ? 0 : 1);
+    session.close();
+  }
+});
+
 test("reopening a started or failed review never calls POST", async () => {
   for (const status of ["QUEUED", "RUNNING", "COMPLETED", "FAILED"]) {
     const view = setup(summary(status));
@@ -187,6 +236,18 @@ test("the page batches exact user and UID pairs, sorts days, then refreshes only
   assert.equal(view.updates[1].get("201:000123")[0].status, "COMPLETED");
   assert.equal(view.timers.size, 0);
   assert.deepEqual(view.errors, []);
+  view.close();
+});
+
+test("queued list rows keep polling until empty snapshots release the review", async () => {
+  const queued = { ...summary("QUEUED"), total: 0 };
+  const preparing = { ...queued, status: "RUNNING" };
+  const view = listSession([{ userId: 201, uid: key.uid }], [queued], [preparing], []);
+  await flush();
+  await view.tick();
+  await view.tick();
+  assert.deepEqual(view.updates.map(rows => rows.get("201:000123")), [[queued], [preparing], []]);
+  assert.equal(view.timers.size, 0);
   view.close();
 });
 

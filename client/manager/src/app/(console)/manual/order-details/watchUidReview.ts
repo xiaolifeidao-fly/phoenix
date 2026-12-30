@@ -7,5 +7,7 @@ export function watchUidReview(key: UidReviewKey, onUpdate: (value: UidReview) =
     () => startUidReview(key),
     onUpdate,
     onError,
+    // 异步查询确认当天没有有效提交时会退回未发起，允许用户稍后重新确认。
+    review => review.total === 0 && !!review.message?.trim(),
   );
 }

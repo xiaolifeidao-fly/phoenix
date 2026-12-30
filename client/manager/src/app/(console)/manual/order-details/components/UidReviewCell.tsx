@@ -54,7 +54,8 @@ export function UidReviewCell({ record, days, reviews, onOpen }: Props) {
           >
             {days > 1 && <span title={review.date}>{review.date.slice(5)}</span>}
             <span style={{ color }}>
-              {label} <span className="manual-review-count">{review.processed} / {review.total}</span>
+              {review.status === "RUNNING" && review.total === 0 ? "准备中" : label}
+              {review.total > 0 && <span className="manual-review-count">{review.processed} / {review.total}</span>}
             </span>
             <span>{formatReviewPassRate(review)} <RightOutlined /></span>
           </button>

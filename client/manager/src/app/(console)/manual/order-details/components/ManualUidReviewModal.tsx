@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import dayjs from "dayjs";
 import { DownloadOutlined, QuestionCircleOutlined } from "@ant-design/icons";
-import { Alert, Button, DatePicker, Flex, Modal, Progress, Select, Spin, Tabs, Tag, Tooltip, Typography } from "antd";
+import { Alert, Button, DatePicker, Flex, Modal, Progress, Select, Tabs, Tag, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { formatReviewPassRate, reviewPageSize, ReviewTable } from "@/components/review/ReviewTable";
 import { ORDER_MANUAL_STATUS_LABELS, type OrderReviewResult } from "../../../order/api/order.api";
@@ -88,7 +88,7 @@ function DailyReview({ userId, uid, date, username, onSubmitSettled }: UidReview
   const session = useRef<ReturnType<typeof watchUidReview>>();
   const [review, setReview] = useState<UidReview>();
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [pending, setPending] = useState<"refresh" | "start">();
   useEffect(() => {
     const current = watchUidReview({ userId, uid, date }, setReview, setError);
     session.current = current;
@@ -96,16 +96,17 @@ function DailyReview({ userId, uid, date, username, onSubmitSettled }: UidReview
   }, [userId, uid, date]);
 
   async function request(action: "refresh" | "start") {
-    setLoading(true);
+    setPending(action);
     setError("");
     await session.current?.[action]();
     // 提交尚未返回就关闭弹窗时，列表第一次刷新可能早于任务落库。
     if (action === "start") onSubmitSettled();
-    setLoading(false);
+    setPending(undefined);
   }
 
   const active = review?.status === "QUEUED" || review?.status === "RUNNING";
   const failed = review?.status === "FAILED";
+  const started = review && review.status !== "NOT_STARTED";
   return (
     <>
       {error && (
@@ -116,14 +117,29 @@ function DailyReview({ userId, uid, date, username, onSubmitSettled }: UidReview
           action={<Button size="small" onClick={() => void request("refresh")}>重新查询</Button>}
         />
       )}
-      {!review && !error && <Spin size="small" />}
-      {review?.status === "NOT_STARTED" && !error && (
+      {!started && !error && (pending || !review) && (
+        <div role="status">
+          {pending === "start" ? "正在提交复审请求，可关闭弹窗，稍后在做单明细查看进度。" : "正在查询复审记录…"}
+        </div>
+      )}
+      {review?.status === "NOT_STARTED" && !error && !pending && (
         <Flex align="center" gap={14} wrap>
-          <Text>该日尚未发起复审。</Text>
-          <Button type="primary" loading={loading} onClick={() => void request("start")}>确认执行</Button>
+          <Text role="status">{review.message || "该日尚未发起复审。"}</Text>
+          <Button type="primary" onClick={() => void request("start")}>确认执行</Button>
         </Flex>
       )}
-      {review && review.status !== "NOT_STARTED" && (
+      {started && review.total === 0 && (
+        <Flex role="status" align="center" gap={10} wrap>
+          <Tag color={failed ? "error" : "processing"}>
+            {review.status === "RUNNING" ? "准备中" : reviewStatusLabels[review.status]}
+          </Tag>
+          {review.message ? <Text>{review.message}</Text> : review.status === "RUNNING" && (
+            <Text>正在查询当天的做单记录并生成快照。</Text>
+          )}
+          {active && <Text type="secondary">可关闭弹窗，稍后在做单明细查看进度。</Text>}
+        </Flex>
+      )}
+      {started && review.total > 0 && (
         <>
           <div aria-live="polite">
             <Flex align="center" gap={10} wrap>
