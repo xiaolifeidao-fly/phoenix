@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Col, Flex, Modal, Progress, Row, Spin, Statistic, Tag, Typography } from "antd";
 import type { OrderReview } from "../api/order.api";
 import { watchOrderReview } from "../hooks/watchOrderReview";
@@ -20,12 +20,27 @@ interface OrderReviewModalProps {
 }
 
 export function OrderReviewModal({ orderId, onClose }: OrderReviewModalProps) {
+  const session = useRef<ReturnType<typeof watchOrderReview>>();
+  const closeButton = useRef<HTMLButtonElement>(null);
   const [review, setReview] = useState<OrderReview | null>(null);
   const [error, setError] = useState("");
-  const [revision, setRevision] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => watchOrderReview(orderId, setReview, setError), [orderId, revision]);
+  useEffect(() => {
+    const current = watchOrderReview(orderId, setReview, setError);
+    session.current = current;
+    return current.close;
+  }, [orderId]);
 
+  async function confirm() {
+    closeButton.current?.focus();
+    setSubmitting(true);
+    await session.current?.start();
+    setSubmitting(false);
+  }
+
+  const needsConfirmation = review?.status === "NOT_STARTED" && !error;
+  const started = review && review.status !== "NOT_STARTED";
   const failed = review?.status === "FAILED";
   const active = review?.status === "QUEUED" || review?.status === "RUNNING";
   const percent = review?.total ? Math.floor(review.processed * 100 / review.total) : 0;
@@ -33,22 +48,37 @@ export function OrderReviewModal({ orderId, onClose }: OrderReviewModalProps) {
   return (
     <Modal
       open
-      width={920}
+      width={started ? 920 : 500}
       centered
       styles={{ body: { maxHeight: "calc(100vh - 160px)", overflowY: "auto" } }}
       maskClosable={false}
       title={`订单复审 · #${orderId}`}
       onCancel={onClose}
-      footer={<Button onClick={onClose}>关闭</Button>}
+      footer={(
+        <Flex justify="end" gap={8}>
+          <Button ref={closeButton} onClick={onClose}>{needsConfirmation && !submitting ? "取消" : "关闭"}</Button>
+          {needsConfirmation && (
+            <Button type="primary" loading={submitting} onClick={confirm}>确认执行</Button>
+          )}
+        </Flex>
+      )}
     >
       <Flex vertical gap={12} style={{ marginTop: 12 }}>
         {!review && !error && (
           <Flex align="center" gap={10}>
             <Spin size="small" />
-            正在查询复审记录，未复审的订单将自动开始复审…
+            正在查询复审记录…
           </Flex>
         )}
-        {review && (
+        {needsConfirmation && (
+          <Alert
+            type="warning"
+            showIcon
+            message="每个订单只能复审一次"
+            description="仅复审当前已提交的做单明细，之后提交的明细不会纳入本次复审。复审不影响原审核状态和积分。"
+          />
+        )}
+        {started && (
           <>
             <div aria-live="polite">
               <Flex align="center" justify="space-between">
@@ -94,19 +124,23 @@ export function OrderReviewModal({ orderId, onClose }: OrderReviewModalProps) {
               <Button
                 size="small"
                 onClick={() => {
+                  closeButton.current?.focus();
                   setError("");
-                  setRevision((value) => value + 1);
+                  if (!started) setReview(null);
+                  void session.current?.refresh();
                 }}
               >
-                重试
+                重新查询
               </Button>
             }
           />
         )}
-        <Typography.Text type="secondary">
-          每个订单只能复审一次，仅核对已提交的做单明细，不影响订单状态和积分。
-          {active && "关闭后复审继续，再次点击「订单复审」可查看结果。"}
-        </Typography.Text>
+        {started && (
+          <Typography.Text type="secondary">
+            每个订单只能复审一次，仅核对已提交的做单明细，不影响订单状态和积分。
+            {active && "关闭后复审继续，再次点击「订单复审」可查看结果。"}
+          </Typography.Text>
+        )}
       </Flex>
     </Modal>
   );

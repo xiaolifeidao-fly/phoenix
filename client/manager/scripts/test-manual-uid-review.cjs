@@ -38,9 +38,12 @@ function setup(...responses) {
       unwrapApiResponse: response => response.data,
     },
   });
-  const { watchUidReview } = compile("order-details/watchUidReview.ts", { "../api/uid-review.api": api }, {
+  const watcher = compile("../../../components/review/watchReview.ts", {}, {
     setTimeout: fn => { timers.add(fn); return fn; },
     clearTimeout: fn => timers.delete(fn),
+  });
+  const { watchUidReview } = compile("order-details/watchUidReview.ts", {
+    "../api/uid-review.api": api, "@/components/review/watchReview": watcher,
   });
   const open = () => watchUidReview(key, data => updates.push(data.status), message => errors.push(message));
   const tick = async () => {

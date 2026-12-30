@@ -259,15 +259,7 @@ func newGateway(c Config, logger *slog.Logger) (http.Handler, *gatewayTransport,
 		var proxyConnectStatus atomic.Int32
 		var proxyOK bool
 		if proxyURL != nil {
-			// The lease has been validated above, including on the final relay.
-			// Zero selects a private transport without reading or updating the pool.
-			poolExpiry := input.Proxy.ExpireAt
-			if out.Method == http.MethodGet && out.URL.Scheme == "https" &&
-				strings.EqualFold(out.URL.Hostname(), "api5-normal-m.amemv.com") &&
-				out.URL.Path == "/aweme/v1/aweme/favorite/" {
-				poolExpiry = 0
-			}
-			proxyTransport, release := proxies.acquire(proxyURL, poolExpiry)
+			proxyTransport, release := proxies.acquire(proxyURL, input.Proxy.ExpireAt)
 			if proxyTransport == nil {
 				fail(400, "proxy_expired", "proxy lease expired")
 				return

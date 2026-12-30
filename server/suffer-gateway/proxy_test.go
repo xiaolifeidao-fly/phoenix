@@ -290,29 +290,28 @@ func TestHTTPSForwardViaProxy(t *testing.T) {
 	if status != 200 || output.Body != "target" || connects.Load() != 1 {
 		t.Fatal("same lease did not reuse the HTTPS tunnel")
 	}
-	t.Run("favorites bypass only their own tunnel", func(t *testing.T) {
+	t.Run("favorites reuse the same tunnel across pages and relays", func(t *testing.T) {
 		req := input
 		entry := gateway
 		check := func(targetURL string, want int32) {
 			t.Helper()
 			req.URL = targetURL
 			status, out := forward(t, entry, req)
-			if status != 200 || out.Body != "target" || connects.Load() != want {
+			if status != 200 || out.StatusCode != 200 || out.Body != "target" || connects.Load() != want {
 				t.Fatalf("%s: status=%d CONNECTs=%d, want %d", targetURL, status, connects.Load(), want)
 			}
 		}
 		const path = "/aweme/v1/aweme/favorite/"
 		const app = "https://" + appHost
 		check(target.URL+path, 1) // same path on a different host
+		check(app+path, 2)        // first request to the app host opens its tunnel
+		check(app+path+"?max_cursor=1", 2)
 		check(app+"/other", 2)
-		check(app+path, 3)
-		check(app+path+"?cursor=1", 4)
-		check(app+"/other", 4) // the original pooled tunnel is still available
 		entry = testGateway(t, testConfig())
 		req.RelayURL = gateway.URL + "/forward"
-		check(app+path, 5)
-		check(app+path, 6)
-		check(app+"/other", 6)
+		check(app+path, 2)
+		check(app+path+"?max_cursor=2", 2)
+		check(app+"/other", 2)
 	})
 	password = "rejected-test-proxy-password"
 	status, output = forward(t, gateway, input)

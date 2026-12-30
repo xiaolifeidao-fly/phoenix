@@ -358,17 +358,23 @@ export interface OrderReview extends ReviewCounts {
   message: string;
 }
 
+function verifyOrderReview(orderId: number, response: ApiResponse<OrderReview>) {
+  const data = unwrapApiResponse(response);
+  if (data?.orderId !== String(orderId)) throw new Error("复审记录与当前订单不匹配");
+  return data;
+}
+
 export async function fetchOrderReview(orderId: number, signal: AbortSignal) {
   const response = await instance.get<ApiResponse<OrderReview>>("/barry/order-review", {
     params: { orderId },
     signal,
   });
-  return unwrapApiResponse(response.data);
+  return verifyOrderReview(orderId, response.data);
 }
 
 export async function startOrderReview(orderId: number) {
   const response = await instance.post<ApiResponse<OrderReview>>("/barry/order-review/start", { orderId });
-  return unwrapApiResponse(response.data);
+  return verifyOrderReview(orderId, response.data);
 }
 
 export interface OrderReviewUser extends ReviewCounts {

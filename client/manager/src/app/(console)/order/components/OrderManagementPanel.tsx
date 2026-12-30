@@ -610,7 +610,7 @@ export function OrderManagementPanel() {
               }}
             />
           </Tooltip>
-          <Tooltip title="订单复审（每单一次，再次点击查看进度和结果）">
+          <Tooltip title="订单复审（确认后执行，每单一次，可查看进度和结果）">
             <Button
               type="text"
               className="order-row-action"

@@ -38,21 +38,36 @@ function open(...responses) {
       unwrapApiResponse: response => response.data,
     },
   });
-  const { watchOrderReview } = compile("hooks/watchOrderReview.ts", { "../api/order.api": api }, {
+  const watcher = compile("../../../components/review/watchReview.ts", {}, {
     setTimeout: fn => { timers.add(fn); return fn; },
     clearTimeout: fn => timers.delete(fn),
   });
-  const close = watchOrderReview(36, row => updates.push(row), message => errors.push(message));
+  const { watchOrderReview } = compile("hooks/watchOrderReview.ts", {
+    "../api/order.api": api, "@/components/review/watchReview": watcher,
+  });
+  const session = watchOrderReview(36, row => updates.push(row), message => errors.push(message));
   async function tick() {
     const tasks = [...timers];
     timers.clear();
     tasks.forEach(fn => fn());
     await flush();
   }
-  return { calls, timers, updates, errors, close, tick };
+  return { calls, timers, updates, errors, ...session, tick };
 }
 
-test("starts once on first open, polls serially and stops with all outcome counts", async () => {
+test("opening and cancelling an unstarted order only reads the review", async () => {
+  const view = open(review("NOT_STARTED"));
+  await view.start(); // still checking whether the order already has a review
+  await flush();
+  assert.deepEqual(view.updates, [review("NOT_STARTED")]);
+  assert.equal(view.timers.size, 0);
+  view.close();
+  await view.start();
+  await view.tick();
+  assert.deepEqual(view.calls, [["GET", "/barry/order-review", { orderId: 36 }]]);
+});
+
+test("explicit confirmation starts once even on double click, then polls serially until done", async () => {
   let resolve;
   const pending = new Promise(done => { resolve = done; });
   const done = review("COMPLETED", { total: 6, processed: 6, passed: 3, rejected: 2, inconclusive: 1 });
@@ -60,6 +75,8 @@ test("starts once on first open, polls serially and stops with all outcome count
   await flush();
   const query = ["GET", "/barry/order-review", { orderId: 36 }];
   const start = ["POST", "/barry/order-review/start", { orderId: 36 }];
+  assert.deepEqual(view.calls, [query]);
+  await Promise.all([view.start(), view.start()]);
   assert.deepEqual(view.calls, [query, start]);
   await view.tick();
   await view.tick();
@@ -68,7 +85,7 @@ test("starts once on first open, polls serially and stops with all outcome count
   await flush();
   await view.tick();
   assert.deepEqual(view.calls, [query, start, query, query]);
-  assert.deepEqual(view.updates.map(row => row.status), ["QUEUED", "RUNNING", "COMPLETED"]);
+  assert.deepEqual(view.updates.map(row => row.status), ["NOT_STARTED", "QUEUED", "RUNNING", "COMPLETED"]);
   assert.deepEqual(view.updates.at(-1), done);
   assert.deepEqual(view.errors, []);
   assert.equal(view.timers.size, 0);
@@ -78,6 +95,7 @@ test("reopening a review only queries it, including failed reviews", async () =>
   for (const state of ["QUEUED", "RUNNING", "COMPLETED", "FAILED"]) {
     const view = open(review(state));
     await flush();
+    await view.start();
     assert.equal(view.calls.length, 1);
     assert.equal(view.updates[0].status, state);
     assert.equal(view.timers.size, ["QUEUED", "RUNNING"].includes(state) ? 1 : 0);
@@ -89,8 +107,9 @@ test("reopening a review only queries it, including failed reviews", async () =>
 test("lost submission response is recovered by a query without a second POST", async () => {
   const view = open(review("NOT_STARTED"), new Error("timeout"), review("COMPLETED"));
   await flush();
+  await view.start();
   assert.deepEqual(view.calls.map(([method]) => method), ["GET", "POST", "GET"]);
-  assert.equal(view.updates[0].status, "COMPLETED");
+  assert.equal(view.updates.at(-1).status, "COMPLETED");
   assert.deepEqual(view.errors, []);
 });
 
@@ -107,6 +126,7 @@ test("a closed view ignores late responses without starting or scheduling work",
 test("a mismatched order cannot start or display a review", async () => {
   const view = open(review("NOT_STARTED", { orderId: "37" }));
   await flush();
+  await view.start();
   assert.equal(view.calls.length, 1);
   assert.equal(view.errors.length, 1);
   assert.deepEqual(view.updates, []);
@@ -123,11 +143,33 @@ test("a failed poll keeps the most recent progress and stops until the user retr
 });
 
 test("a rejected submission preserves its reason when the follow-up query finds no review", async () => {
-  const view = open(review("NOT_STARTED"), new Error("无权发起复审"), review("NOT_STARTED"));
+  const view = open(review("NOT_STARTED"), new Error("无权发起复审"), review("NOT_STARTED"), review("NOT_STARTED"));
   await flush();
+  await view.start();
   assert.deepEqual(view.errors, ["无权发起复审"]);
-  assert.deepEqual(view.updates, []);
+  await view.refresh();
+  assert.deepEqual(view.calls.map(([method]) => method), ["GET", "POST", "GET", "GET"]);
+  assert.deepEqual(view.updates, [review("NOT_STARTED"), review("NOT_STARTED")]);
   assert.equal(view.timers.size, 0);
+});
+
+test("retrying a failed first query never submits the order", async () => {
+  const view = open(new Error("offline"), review("NOT_STARTED"));
+  await flush();
+  await view.start();
+  await view.refresh();
+  assert.deepEqual(view.calls.map(([method]) => method), ["GET", "GET"]);
+  assert.deepEqual(view.updates, [review("NOT_STARTED")]);
+});
+
+test("a missing record during polling cannot reopen confirmation for an active review", async () => {
+  const view = open(review("RUNNING"), review("NOT_STARTED"));
+  await flush();
+  await view.tick();
+  await view.start();
+  assert.deepEqual(view.updates, [review("RUNNING")]);
+  assert.equal(view.errors.length, 1);
+  assert.deepEqual(view.calls.map(([method]) => method), ["GET", "GET"]);
 });
 
 test("a late poll cannot overwrite the next order view", async () => {

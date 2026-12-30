@@ -120,7 +120,7 @@ function DailyReview({ userId, uid, date, username, onSubmitSettled }: UidReview
       {review?.status === "NOT_STARTED" && !error && (
         <Flex align="center" gap={14} wrap>
           <Text>该日尚未发起复审。</Text>
-          <Button type="primary" loading={loading} onClick={() => void request("start")}>开始复审</Button>
+          <Button type="primary" loading={loading} onClick={() => void request("start")}>确认执行</Button>
         </Flex>
       )}
       {review && review.status !== "NOT_STARTED" && (
