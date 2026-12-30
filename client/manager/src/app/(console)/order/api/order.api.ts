@@ -344,6 +344,81 @@ export async function fetchOrderManualDetails(query: OrderManualDetailQuery) {
   return unwrapApiResponse(response.data);
 }
 
+interface ReviewCounts {
+  total: number;
+  processed: number;
+  passed: number;
+  rejected: number;
+  inconclusive: number;
+}
+
+export interface OrderReview extends ReviewCounts {
+  orderId: string;
+  status: "NOT_STARTED" | "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+  message: string;
+}
+
+export async function fetchOrderReview(orderId: number, signal: AbortSignal) {
+  const response = await instance.get<ApiResponse<OrderReview>>("/barry/order-review", {
+    params: { orderId },
+    signal,
+  });
+  return unwrapApiResponse(response.data);
+}
+
+export async function startOrderReview(orderId: number) {
+  const response = await instance.post<ApiResponse<OrderReview>>("/barry/order-review/start", { orderId });
+  return unwrapApiResponse(response.data);
+}
+
+export interface OrderReviewUser extends ReviewCounts {
+  userId: string;
+  username: string;
+}
+
+export type OrderReviewResult = "PASSED" | "REJECTED" | "INCONCLUSIVE" | "PENDING";
+
+export interface OrderReviewDetail {
+  recordId: string;
+  uid: string;
+  result: OrderReviewResult;
+  reason: string;
+}
+
+interface ReviewPageQuery {
+  orderId: string;
+  page: number;
+  pageSize: number;
+}
+
+export interface OrderReviewPage<T> extends ReviewPageQuery {
+  total: number;
+  records: T[];
+}
+
+export async function fetchOrderReviewUsers(params: ReviewPageQuery, signal: AbortSignal) {
+  const response = await instance.get<ApiResponse<OrderReviewPage<OrderReviewUser>>>(
+    "/barry/order-review/users", { params, signal },
+  );
+  const data = unwrapApiResponse(response.data);
+  if (data?.orderId !== params.orderId) throw new Error("复审用户汇总与当前订单不匹配");
+  return data;
+}
+
+export async function fetchOrderReviewDetails(
+  params: ReviewPageQuery & { userId: string; result?: OrderReviewResult },
+  signal: AbortSignal,
+) {
+  const response = await instance.get<ApiResponse<OrderReviewPage<OrderReviewDetail> & { userId: string }>>(
+    "/barry/order-review/details", { params, signal },
+  );
+  const data = unwrapApiResponse(response.data);
+  if (data?.orderId !== params.orderId || data.userId !== params.userId) {
+    throw new Error("复审明细与当前订单或用户不匹配");
+  }
+  return data;
+}
+
 export async function bkOrder(orderId: number, num: number) {
   const response = await instance.post<ApiResponse<unknown>>(`/order-records/${orderId}/bk`, {
     num,

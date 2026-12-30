@@ -14,6 +14,7 @@ export interface InstanceList { items: InstanceView[]; default_endpoint: boolean
 export interface PoolStatus {
   active: number; valid: number; suspect: number; target: number; leader: string; demand: number;
   use_min: number; use_max: number; use_avg: number; instances: number;
+  comparable_60s?: number; use_60s_avg?: number; use_60s_gap?: number;
 }
 export interface EndpointStats {
   requests: number;
@@ -32,6 +33,7 @@ export interface DayStats {
   endpoints?: Record<string, EndpointStats>;
   acquire: number; miss: number; fetch_calls: number; fetch_err: number; fetched: number; admitted: number;
   expired: number; suspect: number; evicted: number; reinstated: number; report_fail: number;
+  expired_unused?: number; expired_tracked?: number;
   business_requests?: number; business_success?: number;
   report_success?: number; probe_fail?: number; failures?: Record<string, number>;
 }
@@ -46,6 +48,7 @@ export interface Overview extends GroupSummary {
 export interface ProxyView {
   group: ProxyGroup;
   addr: string; inst: string; area: string; state: "active" | "suspect"; uses: number;
+  age_seconds?: number; uses_60s?: number; available_60s?: number; comparable_60s?: boolean;
   fails: number; fetched_at: number; expire_at: number; remaining: number;
 }
 

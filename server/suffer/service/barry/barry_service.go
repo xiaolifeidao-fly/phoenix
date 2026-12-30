@@ -35,7 +35,9 @@ type BarryService struct {
 	ManualTaskStats             *ManualTaskStatisticsService
 	Reconciliation              *ReconciliationService
 	ManualOrderDetails          *ManualOrderDetailService
+	ManualUIDReview             *ManualUIDReviewService
 	OrderManualDetails          *OrderManualDetailService
+	OrderReview                 *OrderReviewService
 	OrderRealDetail             *OrderRealDetailService
 	OrderFetchMonitor           *OrderFetchMonitorService
 	UserAssignQueue             *UserAssignQueueService
@@ -86,7 +88,9 @@ func NewBarryService() *BarryService {
 		ManualTaskStats:             NewManualTaskStatisticsService(client),
 		Reconciliation:              NewReconciliationService(client),
 		ManualOrderDetails:          NewManualOrderDetailService(client),
+		ManualUIDReview:             NewManualUIDReviewService(client),
 		OrderManualDetails:          NewOrderManualDetailService(client),
+		OrderReview:                 NewOrderReviewService(client),
 		OrderRealDetail:             NewOrderRealDetailService(client),
 		OrderFetchMonitor:           NewOrderFetchMonitorService(client),
 		UserAssignQueue:             NewUserAssignQueueService(client),

@@ -1,0 +1,209 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+const ts = require("typescript");
+
+function compile(file, dependencies, globals = {}) {
+  const source = fs.readFileSync(path.join(__dirname, "../src/app/(console)/manual", file), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  });
+  const mod = { exports: {} };
+  new Function("require", "module", "exports", ...Object.keys(globals), outputText)(
+    id => dependencies[id], mod, mod.exports, ...Object.values(globals),
+  );
+  return mod.exports;
+}
+
+const key = { userId: "201", uid: "000123", date: "2026-12-28" };
+const summary = status => ({ ...key, status });
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+function setup(...responses) {
+  const calls = [], updates = [], errors = [];
+  const timers = new Set();
+  const request = async (method, url, data) => {
+    calls.push([method, url, data]);
+    const next = await responses.shift();
+    if (next instanceof Error) throw next;
+    return { data: { data: next } };
+  };
+  const api = compile("api/uid-review.api.ts", {
+    "@/utils/axios": {
+      instance: {
+        get: (url, options) => request("GET", url, options.params),
+        post: (url, body) => request("POST", url, body),
+      },
+      unwrapApiResponse: response => response.data,
+    },
+  });
+  const { watchUidReview } = compile("order-details/watchUidReview.ts", { "../api/uid-review.api": api }, {
+    setTimeout: fn => { timers.add(fn); return fn; },
+    clearTimeout: fn => timers.delete(fn),
+  });
+  const open = () => watchUidReview(key, data => updates.push(data.status), message => errors.push(message));
+  const tick = async () => {
+    const tasks = [...timers];
+    timers.clear();
+    tasks.forEach(fn => fn());
+    await flush();
+  };
+  return { open, api, calls, timers, updates, errors, tick };
+}
+
+test("opening only checks the selected day and UID, explicit double clicks create one review", async () => {
+  const view = setup(...["NOT_STARTED", "QUEUED", "RUNNING", "COMPLETED"].map(summary));
+  const session = view.open();
+  await flush();
+  assert.deepEqual(view.calls, [["GET", "/barry/manual-uid-review", key]]);
+  assert.equal(view.timers.size, 0);
+  await Promise.all([session.start(), session.start()]);
+  assert.deepEqual(view.calls[1], ["POST", "/barry/manual-uid-review/start", key]);
+  assert.equal(view.calls.length, 2);
+  await view.tick();
+  await view.tick();
+  await session.start();
+  assert.deepEqual(view.updates, ["NOT_STARTED", "QUEUED", "RUNNING", "COMPLETED"]);
+  assert.equal(view.calls.length, 4);
+  assert.equal(view.timers.size, 0);
+  session.close();
+});
+
+test("reopening a started or failed review never calls POST", async () => {
+  for (const status of ["QUEUED", "RUNNING", "COMPLETED", "FAILED"]) {
+    const view = setup(summary(status));
+    const session = view.open();
+    await flush();
+    await session.start();
+    assert.equal(view.calls.length, 1);
+    assert.equal(view.timers.size, ["QUEUED", "RUNNING"].includes(status) ? 1 : 0);
+    session.close();
+    assert.equal(view.timers.size, 0);
+  }
+});
+
+test("lost submit acknowledgements are recovered by GET only", async () => {
+  const view = setup(summary("NOT_STARTED"), new Error("timeout"), summary("RUNNING"));
+  const session = view.open();
+  await flush();
+  await session.start();
+  assert.deepEqual(view.calls.map(([method]) => method), ["GET", "POST", "GET"]);
+  assert.deepEqual(view.updates, ["NOT_STARTED", "RUNNING"]);
+  assert.deepEqual(view.errors, []);
+  session.close();
+});
+
+test("refresh after a failed GET only reads the current review", async () => {
+  const view = setup(new Error("offline"), summary("NOT_STARTED"));
+  const session = view.open();
+  await flush();
+  await session.start();
+  await session.refresh();
+  assert.deepEqual(view.calls.map(([method]) => method), ["GET", "GET"]);
+  assert.deepEqual(view.errors, ["offline"]);
+  assert.deepEqual(view.updates, ["NOT_STARTED"]);
+  session.close();
+});
+
+test("switching date or UID drops late polls without issuing more requests", async () => {
+  let resolve;
+  const view = setup(summary("RUNNING"), new Promise(done => { resolve = done; }));
+  const session = view.open();
+  await flush();
+  await view.tick();
+  await view.tick();
+  session.close();
+  resolve(summary("COMPLETED"));
+  await flush();
+  assert.deepEqual(view.updates, ["RUNNING"]);
+  assert.equal(view.calls.length, 2);
+  assert.equal(view.timers.size, 0);
+});
+
+test("summary and detail calls reject a different user, UID or date", async () => {
+  for (const mismatch of [{ userId: "202" }, { uid: "123" }, { date: "2026-12-27" }]) {
+    const wrong = { ...summary("COMPLETED"), ...mismatch };
+    const view = setup(wrong, wrong);
+    const session = view.open();
+    await flush();
+    assert.deepEqual(view.updates, []);
+    assert.match(view.errors[0], /不匹配/);
+    const params = { ...key, page: 1, pageSize: 10 };
+    await assert.rejects(view.api.fetchUidReviewDetails(params, new AbortController().signal), /不匹配/);
+    session.close();
+  }
+});
+
+test("task details send the selected result and page without changing UID formatting", async () => {
+  const page = { ...key, records: [{ recordId: "101", result: "REJECTED" }] };
+  const view = setup(page);
+  const params = { ...key, result: "REJECTED", page: 2, pageSize: 10 };
+  assert.equal(await view.api.fetchUidReviewDetails(params, new AbortController().signal), page);
+  assert.deepEqual(view.calls, [["GET", "/barry/manual-uid-review/details", params]]);
+});
+
+function listSession(records, ...responses) {
+  const { api, calls } = setup(...responses);
+  const updates = [], errors = [], timers = new Set();
+  const { watchUidReviewList } = compile("order-details/watchUidReviewList.ts", { "../api/uid-review.api": api }, {
+    setTimeout: fn => { timers.add(fn); return fn; },
+    clearTimeout: fn => timers.delete(fn),
+  });
+  const close = watchUidReviewList(
+    { records, startDate: "2026-12-25", endDate: key.date },
+    rows => updates.push(rows), message => errors.push(message),
+  );
+  const tick = async () => {
+    const tasks = [...timers];
+    timers.clear();
+    tasks.forEach(fn => fn());
+    await flush();
+  };
+  return { close, calls, updates, errors, timers, tick };
+}
+
+test("the page batches exact user and UID pairs, sorts days, then refreshes only active rows", async () => {
+  const active = { ...summary("RUNNING"), processed: 1 };
+  const older = { ...summary("COMPLETED"), date: "2026-12-25" };
+  const other = { ...summary("COMPLETED"), userId: "202" };
+  const records = [201, 202, 201].map(userId => ({ userId, uid: key.uid }));
+  records.push({ userId: 201, uid: "" }, { userId: 0, uid: "123" }, { userId: 201, uid: "123" });
+  const view = listSession(records, [older, other, active], [older, summary("COMPLETED")]);
+  await flush();
+  const scope = { startDate: older.date, endDate: key.date };
+  const pair = { userId: "201", uid: key.uid };
+  assert.deepEqual(view.calls, [["POST", "/barry/manual-uid-review", {
+    ...scope, targets: [pair, { ...pair, userId: "202" }, { ...pair, uid: "123" }],
+  }]]);
+  assert.deepEqual(view.updates[0].get("201:000123"), [active, older]);
+  assert.deepEqual(view.updates[0].get("201:123"), []);
+  await view.tick();
+  assert.deepEqual(view.calls[1], ["POST", "/barry/manual-uid-review", { ...scope, targets: [pair] }]);
+  assert.deepEqual(view.updates[1].get("202:000123"), [other]);
+  assert.equal(view.updates[1].get("201:000123")[0].status, "COMPLETED");
+  assert.equal(view.timers.size, 0);
+  assert.deepEqual(view.errors, []);
+  view.close();
+});
+
+test("leaving a page cancels late batch results and a mismatched date cannot populate the list", async () => {
+  const records = [{ userId: 201, uid: key.uid }];
+  let resolve;
+  const closed = listSession(records, new Promise(done => { resolve = done; }));
+  closed.close();
+  resolve([summary("QUEUED")]);
+  await flush();
+  assert.equal(closed.updates.length, 0);
+  assert.equal(closed.timers.size, 0);
+  for (const wrong of [{ date: "2026-12-24" }, { uid: "123" }, { userId: "202" }]) {
+    const view = listSession(records, [{ ...summary("COMPLETED"), ...wrong }]);
+    await flush();
+    assert.equal(view.updates.length, 0);
+    assert.match(view.errors[0], /不匹配/);
+    view.close();
+  }
+  const empty = listSession([]);
+  assert.equal(empty.calls.length, 0);
+  empty.close();
+});

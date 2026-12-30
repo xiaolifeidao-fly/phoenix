@@ -21,11 +21,19 @@ const (
 )
 
 type Client struct {
-	baseURL string
-	token   string
-	appKey  string
-	proxyIP string
-	timeout time.Duration
+	baseURL       string
+	token         string
+	appKey        string
+	proxyIP       string
+	timeout       time.Duration
+	redactPayload bool
+}
+
+// 复审请求的 URL 查询参数和响应里都会出现 UID，单独使用脱敏副本。
+func (c *Client) privateCopy() *Client {
+	client := *c
+	client.redactPayload = true
+	return &client
 }
 
 func NewClient() *Client {
@@ -115,12 +123,23 @@ func (c *Client) buildAbsoluteURL(requestURL string, query url.Values) (string, 
 }
 
 func (c *Client) do(ctx context.Context, method, requestURL string, requestBody any, response any) error {
+	logFailure := log.Printf
+	if c.redactPayload {
+		// url.Error 也可能包含完整 URL，不能记录原始错误。
+		logFailure = func(string, ...any) {
+			path := ""
+			if u, err := url.Parse(requestURL); err == nil {
+				path = u.EscapedPath()
+			}
+			log.Printf("barry request failed: method=%s path=%s", method, path)
+		}
+	}
 	var body io.Reader
 	var requestPayload string
 	if requestBody != nil {
 		payload, err := json.Marshal(requestBody)
 		if err != nil {
-			log.Printf("barry request encode failed: method=%s url=%s err=%v", method, requestURL, err)
+			logFailure("barry request encode failed: method=%s url=%s err=%v", method, requestURL, err)
 			return err
 		}
 		requestPayload = string(payload)
@@ -128,7 +147,7 @@ func (c *Client) do(ctx context.Context, method, requestURL string, requestBody 
 	}
 	request, err := http.NewRequestWithContext(ctx, method, requestURL, body)
 	if err != nil {
-		log.Printf("barry request build failed: method=%s url=%s err=%v", method, requestURL, err)
+		logFailure("barry request build failed: method=%s url=%s err=%v", method, requestURL, err)
 		return err
 	}
 	request.Header.Set("Content-Type", "application/json")
@@ -140,34 +159,41 @@ func (c *Client) do(ctx context.Context, method, requestURL string, requestBody 
 		request.Header.Set("X-App-Key", c.appKey)
 	}
 
-	httpClient := commonHTTP.InitHttpClient(c.proxyIP)
+	// 无代理时得到共享客户端。仅对副本设置超时，避免多路轮询并发写入同一字段。
+	httpClient := *commonHTTP.InitHttpClient(c.proxyIP)
 	httpClient.Timeout = c.timeout
 	resp, err := httpClient.Do(request)
 	if err != nil {
-		log.Printf("barry request error: method=%s url=%s body=%s err=%v", method, requestURL, requestPayload, err)
+		logFailure("barry request error: method=%s url=%s body=%s err=%v", method, requestURL, requestPayload, err)
 		return err
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		log.Printf("barry response read failed: method=%s url=%s err=%v", method, requestURL, err)
+		logFailure("barry response read failed: method=%s url=%s err=%v", method, requestURL, err)
 		return err
 	}
-	respBodyString := strings.TrimSpace(string(respBody))
+	respBodyString := "[redacted]"
+	if !c.redactPayload {
+		respBodyString = strings.TrimSpace(string(respBody))
+	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		log.Printf("barry request failed: method=%s url=%s status=%d body=%s", method, requestURL, resp.StatusCode, respBodyString)
+		logFailure("barry request failed: method=%s url=%s status=%d body=%s", method, requestURL, resp.StatusCode, respBodyString)
 		return fmt.Errorf("barry request failed: status=%d body=%s", resp.StatusCode, respBodyString)
 	}
 	if response == nil || len(respBody) == 0 {
 		return nil
 	}
 	if err := json.Unmarshal(respBody, response); err != nil {
-		log.Printf("barry response decode failed: method=%s url=%s body=%s err=%v", method, requestURL, respBodyString, err)
+		logFailure("barry response decode failed: method=%s url=%s body=%s err=%v", method, requestURL, respBodyString, err)
+		if c.redactPayload {
+			return fmt.Errorf("barry response decode failed")
+		}
 		return fmt.Errorf("barry response decode failed: %w", err)
 	}
 	if !isBarryResponseSuccess(response) {
-		log.Printf("barry business failed: method=%s url=%s code=%s message=%s body=%s", method, requestURL, extractBarryStringField(response, "Code"), extractBarryStringField(response, "Message"), respBodyString)
+		logFailure("barry business failed: method=%s url=%s code=%s message=%s body=%s", method, requestURL, extractBarryStringField(response, "Code"), extractBarryStringField(response, "Message"), respBodyString)
 	}
 	return nil
 }

@@ -1402,6 +1402,55 @@ type OrderRealDetailDTO struct {
 	GetNowError   string `json:"getNowError,omitempty"`
 }
 
+// OrderReviewDTO 按管理端订单 ID 查询的一次复审，计数单位为做单明细条数。
+type OrderReviewDTO struct {
+	OrderID      string `json:"orderId"`
+	Status       string `json:"status"`
+	Total        int64  `json:"total"`
+	Processed    int64  `json:"processed"`
+	Passed       int64  `json:"passed"`
+	Rejected     int64  `json:"rejected"`
+	Inconclusive int64  `json:"inconclusive"`
+	Message      string `json:"message"`
+}
+
+type OrderReviewPageQuery struct {
+	Page     int `form:"page,default=1" binding:"min=1,max=2147483647"`
+	PageSize int `form:"pageSize,default=10" binding:"min=1,max=100"`
+}
+
+type OrderReviewDetailQuery struct {
+	OrderReviewPageQuery
+	UserID string `form:"userId" binding:"required"`
+	Result string `form:"result" binding:"omitempty,oneof=PASSED REJECTED INCONCLUSIVE PENDING"`
+}
+
+type OrderReviewPageDTO[T any] struct {
+	OrderID  string `json:"orderId"`
+	UserID   string `json:"userId,omitempty"`
+	Page     int    `json:"page"`
+	PageSize int    `json:"pageSize"`
+	Total    int64  `json:"total"`
+	Records  []T    `json:"records"`
+}
+
+type OrderReviewUserDTO struct {
+	UserID       string `json:"userId"`
+	Username     string `json:"username"`
+	Total        int64  `json:"total"`
+	Processed    int64  `json:"processed"`
+	Passed       int64  `json:"passed"`
+	Rejected     int64  `json:"rejected"`
+	Inconclusive int64  `json:"inconclusive"`
+}
+
+type OrderReviewDetailDTO struct {
+	RecordID string `json:"recordId"`
+	UID      string `json:"uid"`
+	Result   string `json:"result"`
+	Reason   string `json:"reason"`
+}
+
 // OrderManualDetailQueryDTO 单个订单的做单明细分页入参。
 // OrderID 为 kakrolot 的订单 ID，对应 barry shop_inlet_record.ori_shop_id。
 type OrderManualDetailQueryDTO struct {

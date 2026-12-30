@@ -5,22 +5,26 @@ import (
 	"suffer/service/barry"
 	barryDTO "suffer/service/barry/dto"
 	kakrolotService "suffer/service/kakrolot"
+	orderService "suffer/service/order"
+	orderDTO "suffer/service/order/dto"
 
 	"github.com/gin-gonic/gin"
 )
 
 type BarryHandler struct {
 	*commonRouter.BaseHandler
-	barryService *barry.BarryService
+	barryService      *barry.BarryService
+	lookupReviewOrder func(uint) (*orderDTO.OrderRecordDTO, error)
 	// kakrolotAccount 入账赠送: 社区入账的代收手续费加到上游用户的 Kakrolot 余额.
 	kakrolotAccount *kakrolotService.AccountService
 }
 
 func NewBarryHandler() *BarryHandler {
 	return &BarryHandler{
-		BaseHandler:     &commonRouter.BaseHandler{},
-		barryService:    barry.NewBarryService(),
-		kakrolotAccount: kakrolotService.NewAccountService(kakrolotService.NewClient()),
+		BaseHandler:       &commonRouter.BaseHandler{},
+		barryService:      barry.NewBarryService(),
+		lookupReviewOrder: orderService.NewOrderService().GetOrderRecordByID,
+		kakrolotAccount:   kakrolotService.NewAccountService(kakrolotService.NewClient()),
 	}
 }
 
@@ -35,6 +39,8 @@ func (h *BarryHandler) RegisterHandler(engine *gin.RouterGroup) {
 	h.registerTransactionRoutes(engine)
 	h.registerOrderFetchMonitorRoutes(engine)
 	h.registerOrderManualDetailRoutes(engine)
+	h.registerOrderReviewRoutes(engine)
+	h.registerManualUIDReviewRoutes(engine)
 	h.registerOrderRealDetailRoutes(engine)
 	h.registerDropRepairRoutes(engine)
 }

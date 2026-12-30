@@ -9,6 +9,9 @@ import type { ColumnsType } from "antd/es/table";
 import type { TablePaginationConfig } from "antd/es/table/interface";
 import { message } from "@/utils/notify";
 import { dateRangePresets } from "@/utils/date-range-presets";
+import { UidReviewCell, UidReviewHeader } from "./UidReviewCell";
+import { reviewRowKey, watchUidReviewList, type ReviewsByRow } from "../watchUidReviewList";
+import { ManualUidReviewModal } from "./ManualUidReviewModal";
 import { fetchManualTaskStatisticUsers, fetchManualTaskStatistics, type ManualShopCategoryOption, type ManualUserOption } from "../../api/task-statistics.api";
 import {
   fetchManualOrderDetailSecUid,
@@ -46,6 +49,25 @@ interface AssignQueueGroup {
 export function ManualOrderDetailPanel() {
   const [loading, setLoading] = useState(false);
   const [details, setDetails] = useState<ManualOrderDetailPage | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<{
+    record: ManualOrderDetail;
+    initialDate?: string;
+    startDate: string;
+    endDate: string;
+  }>();
+  const [reviews, setReviews] = useState<ReviewsByRow>();
+  const [reviewError, setReviewError] = useState("");
+  const [reviewRevision, setReviewRevision] = useState(0);
+  const reviewDays = details ? dayjs(details.endDate).diff(dayjs(details.startDate), "day") + 1 : 1;
+  useEffect(() => {
+    // 弹窗自行跟踪单日进度。关闭时重新批查，包含刚发起的复审。
+    if (!details || reviewTarget) return;
+    return watchUidReviewList(details, rows => {
+      setReviews(rows);
+      setReviewError("");
+    }, setReviewError);
+  }, [details, reviewTarget, reviewRevision]);
+
   const [approvalRateOrder, setApprovalRateOrder] = useState<"ascend" | "descend" | null>(null);
   const [userOptions, setUserOptions] = useState<ManualUserOption[]>([]);
   const [shopCategoryOptions, setShopCategoryOptions] = useState<ManualShopCategoryOption[]>([]);
@@ -103,6 +125,9 @@ export function ManualOrderDetailPanel() {
         page: nextFilters.page,
         pageSize: nextFilters.pageSize,
       });
+      if (monitorRequestId !== monitorRequestIdRef.current) return;
+      setReviews(undefined);
+      setReviewError("");
       setDetails(detailPage);
       setOrderFetchMonitors(new Map());
 
@@ -126,10 +151,12 @@ export function ManualOrderDetailPanel() {
         }
       }
     } catch (error) {
+      if (monitorRequestId !== monitorRequestIdRef.current) return;
       message.error(error instanceof Error ? error.message : "加载人工做单明细失败");
+      setReviewError("");
       setDetails(null);
     } finally {
-      setLoading(false);
+      if (monitorRequestId === monitorRequestIdRef.current) setLoading(false);
     }
   };
 
@@ -376,6 +403,21 @@ export function ManualOrderDetailPanel() {
         : <Text>-</Text>,
     },
     {
+      title: <UidReviewHeader multiDay={reviewDays > 1} />,
+      key: "uidReview",
+      width: reviewDays > 1 ? 340 : 280,
+      render: (_, record) => (
+        <UidReviewCell
+          record={record}
+          days={reviewDays}
+          reviews={reviews?.get(reviewRowKey(record)) ?? (reviewError ? [] : undefined)}
+          onOpen={initialDate => {
+            if (details) setReviewTarget({ record, startDate: details.startDate, endDate: details.endDate, initialDate });
+          }}
+        />
+      ),
+    },
+    {
       title: "任务队列",
       key: "assignQueue",
       width: 120,
@@ -575,9 +617,26 @@ export function ManualOrderDetailPanel() {
       <section className="manager-shell-card" style={{ borderRadius: 28, padding: 24 }}>
         <Space direction="vertical" size={18} style={{ width: "100%" }}>
           <div><div className="manager-section-label">做单数据</div><Title level={4} style={{ margin: "10px 0 4px" }}>按用户与 UID 汇总</Title><Text type="secondary">UID 可打开最新做单记录对应的抖音主页</Text></div>
-          <Table<ManualOrderDetail> rowKey={(record) => `${record.userId}-${record.uid}`} loading={loading} columns={columns} dataSource={displayedRecords} pagination={pagination} onChange={handleTableChange} scroll={{ x: 1970 }} locale={{ emptyText: <Empty description="当前筛选条件下暂无做单数据" /> }} />
+          {reviewError && (
+            <Alert
+              type="warning"
+              showIcon
+              message={`复审进度未更新，${reviewError}`}
+              action={<Button size="small" onClick={() => setReviewRevision(value => value + 1)}>重新查询</Button>}
+            />
+          )}
+          <Table<ManualOrderDetail> rowKey={(record) => `${record.userId}-${record.uid}`} loading={loading} columns={columns} dataSource={displayedRecords} pagination={pagination} onChange={handleTableChange} scroll={{ x: reviewDays > 1 ? 2310 : 2250 }} locale={{ emptyText: <Empty description="当前筛选条件下暂无做单数据" /> }} />
         </Space>
       </section>
+
+      {reviewTarget && (
+        <ManualUidReviewModal
+          key={getOrderFetchMonitorKey(reviewTarget.record.userId, reviewTarget.record.uid)}
+          {...reviewTarget}
+          onSubmitSettled={() => setReviewRevision(value => value + 1)}
+          onClose={() => setReviewTarget(undefined)}
+        />
+      )}
 
       <Modal
         open={Boolean(assignQueueRecord)}

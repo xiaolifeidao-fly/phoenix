@@ -12,6 +12,7 @@ import {
   DollarOutlined,
   DownOutlined,
   ExportOutlined,
+  FileSearchOutlined,
   IssuesCloseOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
@@ -52,6 +53,7 @@ import { OrderAmountDetailDrawer } from "./OrderAmountDetailDrawer";
 import { OrderBkModal } from "./OrderBkModal";
 import { OrderExceptionModal } from "./OrderExceptionModal";
 import { OrderManualDetailModal } from "./OrderManualDetailModal";
+import { OrderReviewModal } from "./OrderReviewModal";
 import { VideoTypeDistributionButton } from "./VideoTypeDistributionButton";
 import {
   OrderMetricFilterFields,
@@ -178,6 +180,7 @@ export function OrderManagementPanel() {
   const [bkOpen, setBkOpen] = useState(false);
   const [manualDetailOrder, setManualDetailOrder] = useState<OrderRecord | null>(null);
   const [manualDetailOpen, setManualDetailOpen] = useState(false);
+  const [reviewOrderId, setReviewOrderId] = useState<number | null>(null);
   const [selectedOrderIds, setSelectedOrderIds] = useState<number[]>([]);
   const [exceptionOrder, setExceptionOrder] = useState<OrderRecord | null>(null);
   const [exceptionOpen, setExceptionOpen] = useState(false);
@@ -605,6 +608,15 @@ export function OrderManagementPanel() {
                 setManualDetailOrder(record);
                 setManualDetailOpen(true);
               }}
+            />
+          </Tooltip>
+          <Tooltip title="订单复审（每单一次，再次点击查看进度和结果）">
+            <Button
+              type="text"
+              className="order-row-action"
+              icon={<FileSearchOutlined />}
+              aria-label="订单复审"
+              onClick={() => setReviewOrderId(record.id)}
             />
           </Tooltip>
           <Tooltip title={FORCE_FINISH_STATUS.has(record.orderStatus) ? "强制完成" : "当前状态不可强制完成"}>
@@ -1227,6 +1239,14 @@ export function OrderManagementPanel() {
           setManualDetailOrder(null);
         }}
       />
+
+      {reviewOrderId !== null && (
+        <OrderReviewModal
+          key={reviewOrderId}
+          orderId={reviewOrderId}
+          onClose={() => setReviewOrderId(null)}
+        />
+      )}
 
       <OrderExceptionModal
         open={exceptionOpen}

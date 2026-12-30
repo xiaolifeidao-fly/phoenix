@@ -11,6 +11,7 @@ import dayjs, { type Dayjs } from "dayjs";
 import { message } from "@/utils/notify";
 import { EndpointSummary } from "./EndpointSummary";
 import { failureNames } from "./endpoint-stats";
+import { availabilityText, recentStats, unusedExpiry } from "./pool-stats";
 import {
   dyIpApi, pauseReasons, proxyGroups, type ProxyGroup, type InstanceConfig,
   type InstanceView, type Overview, type ProxyView,
@@ -31,6 +32,9 @@ const statsCalendar = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shangha
 const errorText = (e: unknown) => (e instanceof Error ? e.message : "请求失败");
 const time = (ms: number) => (ms ? dayjs(ms).format("MM-DD HH:mm:ss") : "—");
 const reason = (code: string) => (code ? pauseReasons[code] ?? code : "");
+const duration = (s?: number) => s == null ? "—" : <span style={{ whiteSpace: "nowrap" }}>{Math.floor(s / 60)} 分 {s % 60} 秒</span>;
+const comparisonHint = "只比较同组内连续 60 秒可优先分配的 IP。选择全部分组时，平均值按可比 IP 数加权，差值取各组内的最大值。";
+const expiryHint = "本次入池后从未分配过的 IP 在自然过期时计 1 次。占比按已统计的自然过期次数计算，不含被剔除的 IP 和升级前缺少记录的 IP。";
 
 function usePanelData<T>(request: () => Promise<T>) {
   const [data, setData] = useState<T | null>(null);
@@ -150,7 +154,8 @@ export default function DyIpPage() {
   const today = dayjs(statsCalendar.format(new Date()));
   const date = selectedDate ?? today;
   const isToday = date.isSame(today, "day");
-  const dateText = isToday ? "" : date.format("YYYY-MM-DD");
+  const selectedDay = date.format("YYYY-MM-DD");
+  const dateText = isToday ? "" : selectedDay;
   const [switching, setSwitching] = useState(false);
   const [editing, setEditing] = useState<InstanceView | "new" | null>(null);
 
@@ -200,6 +205,8 @@ export default function DyIpPage() {
   const availableGroups = availableOptions.map(({ value }) => value);
   const pool = overview?.pool;
   const day = overview?.day;
+  const recent = recentStats(pool);
+  const unused = unusedExpiry(overview?.date === selectedDay ? day : undefined);
   const businessRequests = day?.business_requests;
   const businessSuccess = day?.business_success;
   const businessRate = businessRequests && businessSuccess != null
@@ -256,22 +263,33 @@ export default function DyIpPage() {
         )}
 
         <Row gutter={[16, 16]}>
-          <Col xs={12} md={6} xl={4}>
+          <Col xs={12} md={6}>
             <Statistic title="池内有效 IP" value={pool?.valid ?? 0} loading={!overview} />
           </Col>
-          <Col xs={12} md={6} xl={4}><Statistic title={checksEnabled ? "轮换中 / 其中待复检" : "轮换中 / 可疑"} value={pool?.active ?? 0} suffix={`/ ${pool?.suspect ?? 0}`} loading={!overview} /></Col>
-          <Col xs={12} md={6} xl={4}>
+          <Col xs={12} md={6}><Statistic title={checksEnabled ? "轮换中 / 其中待复检" : "轮换中 / 可疑"} value={pool?.active ?? 0} suffix={`/ ${pool?.suspect ?? 0}`} loading={!overview} /></Col>
+          <Col xs={12} md={6}>
             <Statistic title="单 IP 本次入池分配次数" value={pool ? `${pool.use_min}–${pool.use_max}` : "—"} loading={!overview} />
             <Typography.Text type="secondary">轮换中平均 {pool?.use_avg ?? 0} 次</Typography.Text>
           </Col>
-          <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}分配次数`} value={day?.acquire ?? 0} loading={!overview} /><Typography.Text type={day?.miss ? "danger" : "secondary"}><Tooltip title="每次遍历本组未找到可用 IP 计 1 次。默认每 200 毫秒重试，最终成功也会保留之前的取空记录。">尝试取空 {(day?.miss ?? 0).toLocaleString()} 次</Tooltip></Typography.Text></Col>
-          <Col xs={12} md={6} xl={4}>
+          <Col xs={12} md={6}>
+            <Statistic title={<Tooltip title={comparisonHint}>近 60 秒单 IP 平均分配</Tooltip>}
+              value={recent.average} suffix={recent.average === "—" ? null : "次"} loading={!overview} />
+            <Typography.Text type="secondary">
+              可比 IP {recent.count} 个 · 组内最大差值 {recent.gap}{recent.gap === "—" ? "" : " 次"}
+            </Typography.Text>
+          </Col>
+          <Col xs={12} md={6}><Statistic title={`${dayLabel}分配次数`} value={day?.acquire ?? 0} loading={!overview} /><Typography.Text type={day?.miss ? "danger" : "secondary"}><Tooltip title="每次遍历本组未找到可用 IP 计 1 次。默认每 200 毫秒重试，最终成功也会保留之前的取空记录。">尝试取空 {(day?.miss ?? 0).toLocaleString()} 次</Tooltip></Typography.Text></Col>
+          <Col xs={12} md={6}>
             <Statistic title={`${dayLabel}拉取 IP`} value={day?.fetched ?? 0} loading={!overview} />
             {day && <Typography.Text type="secondary">
               调用 {day.fetch_calls.toLocaleString()} 次 · 成功 {(day.fetch_calls - day.fetch_err).toLocaleString()} · 失败 {day.fetch_err.toLocaleString()}
             </Typography.Text>}
           </Col>
-          <Col xs={12} md={6} xl={4}><Statistic title={`${dayLabel}入池次数`} value={day?.admitted ?? 0} loading={!overview} /><Typography.Text type="secondary">过期 {day?.expired ?? 0} · 剔除 {day?.evicted ?? 0}</Typography.Text></Col>
+          <Col xs={12} md={6}><Statistic title={`${dayLabel}入池次数`} value={day?.admitted ?? 0} loading={!overview} /><Typography.Text type="secondary">过期 {day?.expired ?? 0} · 剔除 {day?.evicted ?? 0}</Typography.Text></Col>
+          <Col xs={12} md={6}>
+            <Statistic title={<Tooltip title={expiryHint}>{dayLabel}未使用即过期</Tooltip>} value={unused.count} loading={!overview} />
+            <Typography.Text type="secondary">占比 {unused.rate} · 已统计过期 {unused.tracked?.toLocaleString() ?? "—"} 次</Typography.Text>
+          </Col>
         </Row>
         {isToday && overview?.today && overview.date === today.format("YYYY-MM-DD") && (
           <Tooltip title="按实际使用的代理分组统计今日已完成的业务请求。查询返回 SUCCESS、短链转换成功或注册入库算成功。成功率为成功次数除以实际请求次数，包含请求超时，不含取空、拉取和复检。仅统计升级后的请求。">
@@ -292,7 +310,7 @@ export default function DyIpPage() {
           </Tooltip>
           {" · "}请求失败上报 {day.report_fail.toLocaleString()} 次
           {checksEnabled ? ` · 复检通过 ${day.reinstated.toLocaleString()} 次 · 复检失败 ${day.probe_fail?.toLocaleString()} 次` : ` · 转可疑 ${day.suspect} 次`}
-          {isToday ? " · 每 15 秒自动刷新" : " · 代理池和实例配置为实时数据，统计按所选日期及当时分组计算"}
+          {isToday ? " · 每 15 秒自动刷新" : " · 代理池、近 60 秒统计和实例配置为实时数据，日统计按所选日期及当时分组计算"}
         </Typography.Text>}
 
         {checksEnabled && !!day?.report_fail && (
@@ -307,21 +325,34 @@ export default function DyIpPage() {
           </Space>
         )}
 
-        {group === "DY当前值" && overview?.date === date.format("YYYY-MM-DD") && (
+        {group === "DY当前值" && overview?.date === selectedDay && (
           <EndpointSummary key={overview.date} day={overview.day} date={overview.date} label={dayLabel} />
         )}
 
         {!group && totals?.groups && (
-          <Table size="small" rowKey="value" dataSource={availableOptions} pagination={false}
-            scroll={{ x: 840 }} columns={[
-              { title: "分组", fixed: "left", dataIndex: "value", render: groupTag },
-              { title: "启用实例", align: "right", render: (_, row) => totals.groups[row.value].pool.instances },
-              { title: "有效 IP", align: "right", render: (_, row) => totals.groups[row.value].pool.valid },
-              { title: pendingLabel + " IP", align: "right", render: (_, row) => totals.groups[row.value].pool.suspect },
-              { title: dayLabel + "分配", align: "right", render: (_, row) => totals.groups[row.value].day.acquire },
-              { title: dayLabel + "尝试取空", align: "right", render: (_, row) => totals.groups[row.value].day.miss },
-              { title: dayLabel + "拉取", align: "right", render: (_, row) => totals.groups[row.value].day.fetched },
-              { title: dayLabel + "入池", align: "right", render: (_, row) => totals.groups[row.value].day.admitted },
+          <Table size="small" rowKey="value" pagination={false}
+            dataSource={availableOptions.map(({ value }) => {
+              const { pool, day, date } = totals.groups[value];
+              return { value, pool, day, recent: recentStats(pool), unused: unusedExpiry(date === selectedDay ? day : undefined) };
+            })}
+            scroll={{ x: 1140 }} columns={[
+              { title: "分组", fixed: "left", width: 120, dataIndex: "value", render: groupTag },
+              { title: "启用实例", align: "right", dataIndex: ["pool", "instances"] },
+              { title: "有效 IP", align: "right", dataIndex: ["pool", "valid"] },
+              { title: pendingLabel + " IP", align: "right", dataIndex: ["pool", "suspect"] },
+              { title: <Tooltip title={comparisonHint}>近 60 秒</Tooltip>, children: [
+                { title: "可比 IP", align: "right", dataIndex: ["recent", "count"] },
+                { title: "单 IP 平均分配", width: 120, align: "right", dataIndex: ["recent", "average"] },
+                { title: "最大差值", align: "right", dataIndex: ["recent", "gap"] },
+              ] },
+              { title: dayLabel, children: [
+                { title: "分配", align: "right", dataIndex: ["day", "acquire"] },
+                { title: "尝试取空", align: "right", dataIndex: ["day", "miss"] },
+                { title: "拉取", align: "right", dataIndex: ["day", "fetched"] },
+                { title: "入池", align: "right", dataIndex: ["day", "admitted"] },
+                { title: <Tooltip title={expiryHint}>未使用即过期 / 占比</Tooltip>, width: 170, align: "right",
+                  render: (_, { unused }) => unused.count === "—" ? "—" : `${unused.count.toLocaleString()} / ${unused.rate}` },
+              ] },
             ]} />
         )}
         <Card size="small" title={`${dayLabel}每小时分配次数`}>
@@ -331,25 +362,37 @@ export default function DyIpPage() {
         <Tabs defaultActiveKey="pool" items={[
           {
             key: "pool", label: proxies ? `当前代理池（${proxies.length}）` : "当前代理池",
-            children: <Table<ProxyView> rowKey="addr" dataSource={proxies ?? []} size="small" scroll={{ x: 1020 }} pagination={{ pageSize: 50, hideOnSinglePage: true }}
+            children: <Table<ProxyView> rowKey="addr" dataSource={proxies ?? []} size="small" scroll={{ x: 1520 }} pagination={{ pageSize: 50, hideOnSinglePage: true }}
               title={proxyError ? () => <Alert type="error" showIcon message={`代理池加载失败：${proxyError}`} /> : undefined}
               locale={{ emptyText: <Empty description="池内暂无 IP" /> }}
               columns={[
-                { title: "IP", dataIndex: "addr", fixed: "left" },
-                { title: "分组", dataIndex: "group", render: groupTag },
-                { title: "状态", dataIndex: "state", filters: [{ text: "轮换中", value: "active" }, { text: pendingLabel, value: "suspect" }], onFilter: (v, r) => r.state === v,
+                { title: "IP", dataIndex: "addr", fixed: "left", width: 180 },
+                { title: "分组", dataIndex: "group", width: 110, render: groupTag },
+                { title: "状态", dataIndex: "state", width: 138, filters: [{ text: "轮换中", value: "active" }, { text: pendingLabel, value: "suspect" }], onFilter: (v, r) => r.state === v,
                   render: (s: string) => s === "active" ? <Tag color="green">轮换中</Tag> : <Tag color="orange">{checksEnabled ? "待复检 · 仍轮换" : "可疑"}</Tag> },
-                { title: "实例", dataIndex: "inst" },
+                { title: "实例", dataIndex: "inst", width: 145 },
                 { title: "地区", dataIndex: "area", render: (a: string) => a || "—" },
+                {
+                  title: <Tooltip title="最近 60 秒内本次入池实际分配的次数，包括未满 60 秒的新 IP。">近 60 秒分配</Tooltip>,
+                  dataIndex: "uses_60s", align: "right", width: 116, showSorterTooltip: { target: "sorter-icon" },
+                  sorter: (a, b) => (a.uses_60s ?? -1) - (b.uses_60s ?? -1), render: (n?: number) => n ?? "—",
+                },
+                {
+                  title: <Tooltip title="最近 60 秒内连续优先可用的时长。剩余不足 10 秒或被请求排除时重新计时，未满 60 秒不计入平均和差值。">近 60 秒可用</Tooltip>,
+                  dataIndex: "available_60s", align: "right", width: 128,
+                  filters: [{ text: "全程可比", value: true }, { text: "未纳入比较", value: false }],
+                  onFilter: (value, ip) => (ip.available_60s != null && ip.comparable_60s === true) === value,
+                  render: (_, ip) => ip.comparable_60s ? availabilityText(ip) : <Typography.Text type="secondary">{availabilityText(ip)}</Typography.Text>,
+                },
                 {
                   title: <Tooltip title="每次成功分配计 1 次。续期和复检恢复时保留，过期或剔除后重新入池从 0 开始。">本次入池分配次数</Tooltip>,
                   showSorterTooltip: { target: "sorter-icon" },
-                  dataIndex: "uses", align: "right", sorter: (a, b) => a.uses - b.uses,
+                  dataIndex: "uses", width: 148, align: "right", sorter: (a, b) => a.uses - b.uses,
                 },
-                { title: "连续失败", dataIndex: "fails", align: "right", render: (n: number) => n ? <Typography.Text type="danger">{n}</Typography.Text> : 0 },
-                { title: "入池时间", dataIndex: "fetched_at", render: time },
-                { title: "剩余存活", dataIndex: "remaining", align: "right", defaultSortOrder: "ascend", sorter: (a, b) => a.remaining - b.remaining,
-                  render: (s: number) => <span style={{ whiteSpace: "nowrap" }}>{Math.floor(s / 60)} 分 {s % 60} 秒</span> },
+                { title: "连续失败", dataIndex: "fails", width: 80, align: "right", render: (n: number) => n ? <Typography.Text type="danger">{n}</Typography.Text> : 0 },
+                { title: "入池时间", dataIndex: "fetched_at", width: 130, render: time },
+                { title: "入池时长", dataIndex: "age_seconds", width: 100, align: "right", render: duration, sorter: (a, b) => (a.age_seconds ?? -1) - (b.age_seconds ?? -1) },
+                { title: "剩余存活", dataIndex: "remaining", width: 100, align: "right", defaultSortOrder: "ascend", sorter: (a, b) => a.remaining - b.remaining, render: duration },
               ]} />,
           },
           {
