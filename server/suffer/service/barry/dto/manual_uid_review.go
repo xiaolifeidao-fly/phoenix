@@ -49,13 +49,14 @@ type ManualUIDReviewFavoritesDTO struct {
 
 type ManualUIDReviewDTO struct {
 	ManualUIDReviewKey
-	Status       string `json:"status"`
-	Total        int64  `json:"total"`
-	Processed    int64  `json:"processed"`
-	Passed       int64  `json:"passed"`
-	Rejected     int64  `json:"rejected"`
-	Inconclusive int64  `json:"inconclusive"`
-	Message      string `json:"message"`
+	Status        string `json:"status"`
+	Total         int64  `json:"total"`
+	Processed     int64  `json:"processed"`
+	Passed        int64  `json:"passed"`
+	Rejected      int64  `json:"rejected"`
+	Inconclusive  int64  `json:"inconclusive"`
+	Message       string `json:"message"`
+	ElapsedMillis *int64 `json:"elapsedMillis,omitempty"` // 旧版 Barry 未返回耗时，区别于实际耗时 0 毫秒。
 }
 
 type ManualUIDReviewPageDTO struct {

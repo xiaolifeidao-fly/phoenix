@@ -1,5 +1,5 @@
 import type { ManualOrderDetail, ManualOrderDetailPage } from "../api/order-details.api";
-import { fetchUidReviewList, type UidReview, type UidReviewListQuery } from "../api/uid-review.api";
+import { canRetryUidReviewQuery, fetchUidReviewList, type UidReview, type UidReviewListQuery } from "../api/uid-review.api";
 
 type Row = Pick<ManualOrderDetail, "userId" | "uid">;
 export type ReviewsByRow = Map<string, UidReview[]>;
@@ -56,7 +56,13 @@ export function watchUidReviewList(
       onUpdate(new Map(rows));
       if (targets.size) timer = setTimeout(load, 2_000);
     } catch (error) {
-      if (!signal.aborted) onError(error instanceof Error ? error.message : "加载复审进度失败");
+      if (signal.aborted) return;
+      if (rows.size && canRetryUidReviewQuery(error)) {
+        onError("正在自动重试。");
+        timer = setTimeout(load, 2_000);
+      } else {
+        onError(error instanceof Error ? error.message : "加载复审进度失败");
+      }
     }
   }
 

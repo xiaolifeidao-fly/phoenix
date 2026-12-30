@@ -10,6 +10,7 @@ import { ORDER_MANUAL_STATUS_LABELS, type OrderReviewResult } from "../../../ord
 import type { ManualOrderDetail } from "../../api/order-details.api";
 import { fetchUidReviewDetails, type UidReview, type UidReviewDetail, type UidReviewKey } from "../../api/uid-review.api";
 import { watchUidReview } from "../watchUidReview";
+import { formatReviewElapsed, watchReviewElapsed } from "../reviewElapsed";
 import { exportUidReview } from "../exportUidReview";
 import { reviewResultLabels, reviewStatusLabels } from "../reviewLabels";
 import { ReviewFavorites, VideoId } from "./ReviewFavorites";
@@ -90,7 +91,10 @@ function DailyReview({ userId, uid, date, username, onSubmitSettled }: UidReview
   const [error, setError] = useState("");
   const [pending, setPending] = useState<"refresh" | "start">();
   useEffect(() => {
-    const current = watchUidReview({ userId, uid, date }, setReview, setError);
+    const current = watchUidReview({ userId, uid, date }, next => {
+      setReview(next);
+      setError("");
+    }, setError);
     session.current = current;
     return current.close;
   }, [userId, uid, date]);
@@ -133,6 +137,7 @@ function DailyReview({ userId, uid, date, username, onSubmitSettled }: UidReview
           <Tag color={failed ? "error" : "processing"}>
             {review.status === "RUNNING" ? "准备中" : reviewStatusLabels[review.status]}
           </Tag>
+          <ReviewElapsed active={active} elapsedMillis={review.elapsedMillis} />
           {review.message ? <Text>{review.message}</Text> : review.status === "RUNNING" && (
             <Text>正在查询当天的做单记录并生成快照。</Text>
           )}
@@ -141,24 +146,31 @@ function DailyReview({ userId, uid, date, username, onSubmitSettled }: UidReview
       )}
       {started && review.total > 0 && (
         <>
+          {review.message && (
+            <Alert
+              role={failed ? "alert" : "status"}
+              type={failed ? "error" : "info"}
+              showIcon
+              message={<Text strong className="order-num">{review.message}</Text>}
+            />
+          )}
           <div aria-live="polite">
             <Flex align="center" gap={10} wrap>
               <Tag color={failed ? "error" : active ? "processing" : "success"}>{reviewStatusLabels[review.status]}</Tag>
-              <Text className="order-num">已处理 {review.processed} / {review.total} 条</Text>
+              <Text className="order-num">已处理任务 {review.processed} / {review.total} 条</Text>
+              <ReviewElapsed active={active} elapsedMillis={review.elapsedMillis} />
               <Tooltip title="通过数 ÷（通过数 + 未通过数），不计入无法判定和待处理的任务">
                 <Text style={{ marginInlineStart: "auto" }}>
                   复审通过率 <Text strong>{formatReviewPassRate(review)}</Text> <QuestionCircleOutlined />
                 </Text>
               </Tooltip>
             </Flex>
-            {review.total > 0 && (
-              <Progress
-                percent={Math.floor(review.processed * 100 / review.total)}
-                status={failed ? "exception" : active ? "active" : "success"}
-              />
-            )}
+            <Progress
+              aria-label="任务复审进度"
+              percent={Math.floor(review.processed * 100 / review.total)}
+              status={failed ? "exception" : active ? "active" : "success"}
+            />
           </div>
-          {review.message && <Alert type={failed ? "error" : "info"} showIcon message={review.message} />}
           <Tabs
             size="small"
             destroyOnHidden
@@ -171,6 +183,22 @@ function DailyReview({ userId, uid, date, username, onSubmitSettled }: UidReview
         </>
       )}
     </>
+  );
+}
+
+function ReviewElapsed({ active, elapsedMillis }: { active: boolean; elapsedMillis?: number }) {
+  const [runningMillis, setRunningMillis] = useState(0);
+  const valid = typeof elapsedMillis === "number" && Number.isSafeInteger(elapsedMillis) && elapsedMillis >= 0;
+  useEffect(() => {
+    if (!active || !valid) return;
+    return watchReviewElapsed(elapsedMillis, value => setRunningMillis(previous => Math.max(previous, value)));
+  }, [active, valid, elapsedMillis]);
+
+  if (!valid) return null;
+  return (
+    <Text role="timer" aria-live="off" className="order-num" title="从受理复审开始计时，包含排队、准备、采集和判定">
+      {active ? "已用时" : "总耗时"} {formatReviewElapsed(active ? Math.max(runningMillis, elapsedMillis) : elapsedMillis)}
+    </Text>
   );
 }
 

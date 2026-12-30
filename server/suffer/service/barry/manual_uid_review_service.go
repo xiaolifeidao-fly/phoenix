@@ -102,6 +102,7 @@ func (s *ManualUIDReviewService) Batch(ctx context.Context, query barryDTO.Manua
 		case "NOT_STARTED":
 			continue
 		case "QUEUED", "RUNNING", "COMPLETED", "FAILED":
+			normalizeReviewElapsedMillis(row)
 			rows = append(rows, row)
 		default:
 			return nil, fmt.Errorf("UID 复审批量查询结果无效")
@@ -126,7 +127,14 @@ func (s *ManualUIDReviewService) summary(ctx context.Context, key barryDTO.Manua
 	if data.ManualUIDReviewKey != key || data.Status == "" {
 		return nil, fmt.Errorf("UID 复审结果无效")
 	}
+	normalizeReviewElapsedMillis(data)
 	return data, nil
+}
+
+func normalizeReviewElapsedMillis(row *barryDTO.ManualUIDReviewDTO) {
+	if row.ElapsedMillis != nil && *row.ElapsedMillis < 0 {
+		row.ElapsedMillis = nil
+	}
 }
 
 func (s *ManualUIDReviewService) Details(ctx context.Context, query barryDTO.ManualUIDReviewDetailQuery) (*barryDTO.ManualUIDReviewPageDTO, error) {

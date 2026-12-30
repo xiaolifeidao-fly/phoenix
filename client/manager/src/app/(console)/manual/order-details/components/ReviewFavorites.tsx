@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Alert, Button, Empty, Flex, Space, Spin, Table, Tag, Typography } from "antd";
 import { reviewPageSize } from "@/components/review/ReviewTable";
 import {
-  fetchUidReviewFavorites,
+  canRetryUidReviewQuery, fetchUidReviewFavorites,
   type FavoriteScope, type UidReview, type UidReviewFavorite, type UidReviewFavoritesPage,
 } from "../../api/uid-review.api";
 import { captureLabels, captureNotice, favoriteLabels, favoriteScopeNote, favoriteShare } from "../reviewLabels";
@@ -40,12 +40,19 @@ export function ReviewFavorites({ review }: { review: UidReview }) {
       try {
         const next = await fetchUidReviewFavorites({ userId, uid, date, scope, page, pageSize: reviewPageSize }, signal);
         if (signal.aborted) return;
+        setError("");
         setData(next);
         if (!terminal && (next.status === "PENDING" || next.status === "RUNNING")) {
           timer = setTimeout(load, 2_000);
         }
       } catch (err) {
-        if (!signal.aborted) setError(err instanceof Error ? err.message : "查询喜欢视频失败");
+        if (signal.aborted) return;
+        if (!terminal && canRetryUidReviewQuery(err)) {
+          setError("喜欢视频暂时无法更新，正在自动重试。");
+          timer = setTimeout(load, 2_000);
+        } else {
+          setError(err instanceof Error ? err.message : "查询喜欢视频失败");
+        }
       }
     }
     void load();
@@ -55,12 +62,12 @@ export function ReviewFavorites({ review }: { review: UidReview }) {
     };
   }, [userId, uid, date, terminal, page, scope, revision]);
 
-  if (error) return (
+  const warning = error && (
     <Alert type="warning" showIcon message={error} action={
       <Button size="small" onClick={() => setRevision(value => value + 1)}>重新查询</Button>
     } />
   );
-  if (!data) return <Spin size="small" />;
+  if (!data) return warning || <Spin size="small" />;
 
   const total = data.internal + data.external;
   const notice = captureNotice(data);
@@ -74,6 +81,7 @@ export function ReviewFavorites({ review }: { review: UidReview }) {
 
   return (
     <Flex vertical gap={12}>
+      {warning}
       <Flex align="center" gap={10} wrap>
         <Tag color={incomplete ? "warning" : data.status === "COMPLETED" ? "success" : collecting ? "processing" : "default"}>
           {captureLabels[data.status]}

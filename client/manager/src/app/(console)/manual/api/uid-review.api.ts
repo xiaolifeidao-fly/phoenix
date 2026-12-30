@@ -1,5 +1,6 @@
 "use client";
 
+import { isAxiosError } from "axios";
 import { instance, unwrapApiResponse, type ApiResponse } from "@/utils/axios";
 import type { OrderReview, OrderReviewResult } from "../../order/api/order.api";
 
@@ -9,7 +10,10 @@ export interface UidReviewKey {
   date: string;
 }
 
-export type UidReview = UidReviewKey & Omit<OrderReview, "orderId">;
+export type UidReview = UidReviewKey & Omit<OrderReview, "orderId"> & {
+  /** 从受理开始的总耗时，包含排队。旧版接口没有此字段。 */
+  elapsedMillis?: number;
+};
 
 export interface UidReviewListQuery {
   startDate: string;
@@ -41,6 +45,13 @@ interface UidReviewPage extends UidReviewKey {
 }
 
 const path = "/barry/manual-uid-review";
+
+// 仅在轮询中重试临时网络或网关故障，权限、身份和业务校验失败仍由用户处理。
+export function canRetryUidReviewQuery(error: unknown) {
+  if (!isAxiosError(error)) return false;
+  if (error.response) return error.response.status === 408 || error.response.status >= 500;
+  return error.code === "ERR_NETWORK" || error.code === "ECONNABORTED" || error.code === "ETIMEDOUT";
+}
 
 // 查询路径接收一页用户与 UID 的配对，只有 /start 能发起复审。
 export async function fetchUidReviewList(query: UidReviewListQuery, signal: AbortSignal) {

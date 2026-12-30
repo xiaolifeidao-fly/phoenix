@@ -67,6 +67,41 @@ func TestManualUIDReviewRoutes(t *testing.T) {
 	}
 }
 
+func TestManualUIDReviewElapsedMillis(t *testing.T) {
+	const batch = `{"startDate":"2024-02-29","endDate":"2024-02-29","targets":[{"userId":"7","uid":"001+&x"}]}`
+	for _, tc := range []struct{ name, method, path, body, elapsed, want string }{
+		{"start", "POST", "/start", `{` + manualReviewKey + `}`, "0", "0"},
+		{"single", "GET", manualReviewQuery, "", "4294967301", "4294967301"},
+		{"legacy", "GET", manualReviewQuery, "", "", ""},
+		{"negative", "GET", manualReviewQuery, "", "-1", ""},
+		{"batch", "POST", "", batch, "9234", "9234"},
+		{"batch zero", "POST", "", batch, "0", "0"},
+		{"batch null", "POST", "", batch, "null", ""},
+		{"batch negative", "POST", "", batch, "-1", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := `{` + manualReviewKey + `,"status":"RUNNING"`
+			if tc.elapsed != "" {
+				data += `,"elapsedMillis":` + tc.elapsed
+			}
+			data += "}"
+			if tc.path == "" {
+				data = "[" + data + "]"
+			}
+			engine := manualUIDReviewEngine(t, func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"code":"0","data":` + data + `}`))
+			})
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, httptest.NewRequest(tc.method, manualReviewPath+tc.path, strings.NewReader(tc.body)))
+			body := recorder.Body.String()
+			if !strings.Contains(body, `"status":"RUNNING"`) || strings.Contains(body, `"elapsedMillis"`) != (tc.want != "") ||
+				(tc.want != "" && !strings.Contains(body, `"elapsedMillis":`+tc.want)) {
+				t.Fatalf("expected unchanged status and optional elapsedMillis %q", tc.want)
+			}
+		})
+	}
+}
+
 func TestManualUIDReviewBeforeSnapshot(t *testing.T) {
 	for _, tc := range []struct{ method, status, message string }{
 		{"POST", "QUEUED", ""},

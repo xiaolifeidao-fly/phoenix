@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 const ts = require("typescript");
+const axios = require("axios");
 
 function compile(file, dependencies, globals = {}) {
   const source = fs.readFileSync(path.join(__dirname, "../src/app/(console)/manual", file), "utf8");
@@ -19,6 +20,52 @@ function compile(file, dependencies, globals = {}) {
 const key = { userId: "201", uid: "000123", date: "2026-12-28" };
 const summary = status => ({ ...key, status });
 const flush = () => new Promise(resolve => setImmediate(resolve));
+const timeout = () => new axios.AxiosError("timeout", "ECONNABORTED");
+
+test("review elapsed time resumes at the server value and catches up after a suspended tab", () => {
+  let now = 700;
+  let pending;
+  const { watchReviewElapsed, formatReviewElapsed } = compile("order-details/reviewElapsed.ts", {}, {
+    performance: { now: () => now },
+    setTimeout: (run, delay) => (pending = { run, delay }),
+    clearTimeout: timer => { assert.equal(timer, pending); pending = undefined; },
+  });
+  const values = [];
+  const stop = watchReviewElapsed(59800, elapsed => values.push(formatReviewElapsed(elapsed)));
+  assert.equal(pending.delay, 200);
+  now += 200;
+  pending.run();
+  assert.equal(pending.delay, 1000);
+  now += 3_602_250;
+  pending.run();
+  assert.equal(pending.delay, 750);
+  assert.deepEqual(values, ["00:00:59", "00:01:00", "01:01:02"]);
+  stop();
+  assert.equal(pending, undefined);
+  assert.equal(formatReviewElapsed(0), "00:00:00");
+  assert.equal(formatReviewElapsed(90_061_999), "25:01:01");
+});
+
+test("polling returns server elapsed time even when no tasks have been judged, then freezes on completion or failure", async () => {
+  for (const terminal of ["COMPLETED", "FAILED"]) {
+    const view = setup(
+      { ...summary("QUEUED"), total: 0, elapsedMillis: 0 },
+      { ...summary("RUNNING"), total: 724, processed: 0, elapsedMillis: 62300 },
+      timeout(),
+      { ...summary(terminal), total: 724, elapsedMillis: 75400 },
+    );
+    const elapsed = [];
+    const session = view.open(review => elapsed.push(review.elapsedMillis));
+    await flush();
+    await view.tick();
+    await view.tick();
+    assert.deepEqual(elapsed, [0, 62300]);
+    await view.tick();
+    assert.deepEqual(elapsed, [0, 62300, 75400]);
+    assert.equal(view.timers.size, 0);
+    session.close();
+  }
+});
 
 function setup(...responses) {
   const calls = [], updates = [], errors = [];
@@ -30,6 +77,7 @@ function setup(...responses) {
     return { data: { data: next } };
   };
   const api = compile("api/uid-review.api.ts", {
+    axios,
     "@/utils/axios": {
       instance: {
         get: (url, options) => request("GET", url, options.params),
@@ -45,7 +93,7 @@ function setup(...responses) {
   const { watchUidReview } = compile("order-details/watchUidReview.ts", {
     "../api/uid-review.api": api, "@/components/review/watchReview": watcher,
   });
-  const open = () => watchUidReview(key, data => updates.push(data.status), message => errors.push(message));
+  const open = (onUpdate = data => updates.push(data.status)) => watchUidReview(key, onUpdate, message => errors.push(message));
   const tick = async () => {
     const tasks = [...timers];
     timers.clear();
@@ -158,6 +206,58 @@ test("refresh after a failed GET only reads the current review", async () => {
   session.close();
 });
 
+test("capture messages advance before any task finishes and survive transient query failures", async () => {
+  const first = { ...summary("RUNNING"), total: 724, processed: 0, message: "已采集 128 个视频，已读取 8 页。" };
+  const next = { ...first, message: "已采集 160 个视频，已读取 10 页。" };
+  const done = { ...next, status: "COMPLETED", processed: 724, message: "当天喜欢视频共 160 个。" };
+  const view = setup(first, timeout(), next, done);
+  const snapshots = [];
+  const session = view.open(data => snapshots.push(data));
+  await flush();
+  await view.tick();
+  assert.deepEqual(snapshots, [first]);
+  assert.match(view.errors[0], /自动重试/);
+  assert.equal(view.timers.size, 1);
+  await view.tick();
+  await view.tick();
+  assert.deepEqual(snapshots, [first, next, done]);
+  assert.equal(view.timers.size, 0);
+  assert.deepEqual(view.calls.map(([method]) => method), ["GET", "GET", "GET", "GET"]);
+  session.close();
+});
+
+test("manual refresh replaces a scheduled retry and cannot overlap a pending request or resubmit", async () => {
+  let resolve;
+  const view = setup(summary("NOT_STARTED"), summary("QUEUED"), timeout(), new Promise(done => { resolve = done; }));
+  const session = view.open();
+  await flush();
+  await session.start();
+  await view.tick();
+  const refresh = session.refresh();
+  await Promise.all([session.refresh(), session.start(), view.tick()]);
+  assert.equal(view.timers.size, 0);
+  assert.deepEqual(view.calls.map(([method]) => method), ["GET", "POST", "GET", "GET"]);
+  session.close();
+  resolve(timeout());
+  await refresh;
+  assert.equal(view.errors.length, 1);
+  assert.equal(view.timers.size, 0);
+});
+
+test("authorization errors and a mismatched UID stop polling even when running", async () => {
+  const forbidden = new axios.AxiosError("forbidden", "ERR_BAD_REQUEST", undefined, undefined, { status: 403 });
+  for (const error of [forbidden, { ...summary("RUNNING"), uid: "other" }]) {
+    const view = setup(summary("RUNNING"), error);
+    const session = view.open();
+    await flush();
+    await view.tick();
+    assert.equal(view.timers.size, 0);
+    assert.equal(view.errors.length, 1);
+    assert.deepEqual(view.updates, ["RUNNING"]);
+    session.close();
+  }
+});
+
 test("switching date or UID drops late polls without issuing more requests", async () => {
   let resolve;
   const view = setup(summary("RUNNING"), new Promise(done => { resolve = done; }));
@@ -247,6 +347,18 @@ test("queued list rows keep polling until empty snapshots release the review", a
   await view.tick();
   await view.tick();
   assert.deepEqual(view.updates.map(rows => rows.get("201:000123")), [[queued], [preparing], []]);
+  assert.equal(view.timers.size, 0);
+  view.close();
+});
+
+test("an active list refresh recovers after a gateway timeout and stops on completion", async () => {
+  const error = new axios.AxiosError("gateway", "ERR_BAD_RESPONSE", undefined, undefined, { status: 504 });
+  const view = listSession([{ userId: 201, uid: key.uid }], [summary("RUNNING")], error, [summary("COMPLETED")]);
+  await flush();
+  await view.tick();
+  assert.match(view.errors[0], /自动重试/);
+  await view.tick();
+  assert.deepEqual(view.updates.map(rows => rows.get("201:000123")[0].status), ["RUNNING", "COMPLETED"]);
   assert.equal(view.timers.size, 0);
   view.close();
 });
